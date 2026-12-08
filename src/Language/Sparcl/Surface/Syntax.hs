@@ -508,6 +508,7 @@ data TopDecl p
   | DType !(XTId p) ![TyBinder p] !(LTy p)
   | DClass !(XTId p) ![TyBinder p] ![LTy p] !(Decls p (LDecl p)) -- class C a1 ... an extends S1, ..., Sm where ... end
   | DInst !(Maybe (XId p)) !(LTy p) !(Decls p (LDecl p)) -- instance [x :] {{S1}} -> ... -> C t1 ... tn where ... end
+  | DEffect ![LTy p] !(XTId p) ![TyBinder p] !(LTy p) ![LExp p] -- effect {{H1}} -> ... -> R a1 ... an via T [using e1, ..., ek]
 
 data Decl p
   = DDef !(XId p) ![([LPat p], Clause p)]
@@ -549,6 +550,18 @@ instance (AllPretty p) => Pretty (TopDecl p) where
   ppr (DInst x ty ws) =
     D.hsep ([D.text "instance"] ++ maybe [] (\n -> [ppr n, D.colon]) x ++ [D.align (ppr ty)])
       D.<> pprClassBody ws
+  ppr (DEffect hs r xs t us) =
+    D.hsep
+      ( [D.text "effect"]
+          ++ [D.text "{{" D.<> ppr h D.<> D.text "}}" D.<+> D.text "->" | h <- hs]
+          ++ [ppr r]
+          ++ map ppr xs
+          ++ [D.text "via", ppr t]
+          ++ pprUsing us
+      )
+    where
+      pprUsing [] = []
+      pprUsing es = [D.text "using", D.align $ D.hsep $ D.punctuate D.comma $ map ppr es]
 
 pprClassBody :: (AllPretty p) => Decls p (LDecl p) -> Doc
 pprClassBody (Decls _ ds) = pprClassBodyList ds

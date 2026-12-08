@@ -1,0 +1,20 @@
+-- It is intentional that this program causes a type error.
+-- Two instances of InternalArrowR match, and none is chosen by using.
+
+import Base.Internal
+
+data MyBij a b = MyBij (a -> b) (b -> a)
+
+instance bijArr : InternalArrowR MyBij where
+    def internalArr (Bij f g) = MyBij f g
+    def internalComp (MyBij f g) (MyBij h k) = MyBij (\x -> h (f x)) (\z -> g (k z))
+    def internalFirst (MyBij f g) = MyBij (\(a, x) -> (f a, x)) (\(b, x) -> (g b, x))
+end
+
+instance bijArr2 : InternalArrowR MyBij where
+    def internalArr (Bij f g) = MyBij f g
+    def internalComp (MyBij f g) (MyBij h k) = MyBij (\x -> h (f x)) (\z -> g (k z))
+    def internalFirst (MyBij f g) = MyBij (\(a, x) -> (f a, x)) (\(b, x) -> (g b, x))
+end
+
+effect R via MyBij

@@ -20,6 +20,7 @@ data Value
   | VLit !Literal
   | VFun !(Value -> Eval Value)
   | VRes !(Heap -> Eval Value) !(Value -> Eval Heap)
+  | VHeap !Heap
 
 newtype Eval a = MkEval (Reader Int a) deriving (Functor, Applicative, Monad, MonadReader Int, MonadFix)
 
@@ -47,6 +48,7 @@ instance NFData Value where
   rnf (VLit l) = rnf l
   rnf (VFun _) = ()
   rnf (VRes _ _) = ()
+  rnf (VHeap h) = rnf h
 
 instance Pretty Value where
   pprPrec _ (VCon c vs)
@@ -63,6 +65,7 @@ instance Pretty Value where
   pprPrec _ (VLit l) = ppr l
   pprPrec _ (VFun _) = D.text "<function>"
   pprPrec _ (VRes _ _) = D.text "<reversible computation>"
+  pprPrec _ (VHeap h) = pprHeap h
 
 -- type Eval = ReaderT Int (Either String)
 

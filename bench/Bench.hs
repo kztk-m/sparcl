@@ -68,7 +68,7 @@ checkType baseContext fp trials = runM $ do
 
   let nameError (l, d) = staticError (nest 2 (ppr l </> d))
 
-  (renamedDecls, tyDecls, synDecls, classDecls, instDecls, _newNames, _newOpTable, (extValues, _extTypes)) <-
+  (renamedDecls, tyDecls, synDecls, classDecls, instDecls, effectDecls, _newNames, _newOpTable, (extValues, _extTypes)) <-
     liftIO $ either nameError return $ runRenaming nameTable opTable $ renameTopDecls currentModule decls
 
   let tyEnv = mcTypeTable baseContext
@@ -78,8 +78,8 @@ checkType baseContext fp trials = runM $ do
   let instEnv = mcInstTable baseContext
 
   let comp = do
-        (_typedDecls, nts, _dataDecls', _typeDecls', _newCTypeTable, _newSynTable, _newClassTable, _newInstTable, _typedDefaults, _typedInsts) <-
-          runTCWith conEnv tyEnv synEnv classEnv instEnv $ inferTopDecls renamedDecls tyDecls synDecls classDecls instDecls extValues
+        (_typedDecls, nts, _dataDecls', _typeDecls', _newCTypeTable, _newSynTable, _newClassTable, _newInstTable, _typedDefaults, _typedInsts, _typedEffectInsts) <-
+          runTCWith conEnv tyEnv synEnv classEnv instEnv $ inferTopDecls renamedDecls tyDecls synDecls classDecls instDecls effectDecls extValues
         liftIO $ evaluate nts
 
   _ <- comp

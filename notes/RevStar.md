@@ -151,5 +151,5 @@ Implementation
 Limitations
 -----------
 
-* There is no declaration yet that introduces a new effect over `rev` together with its instances; a program writes the instances itself.
+* A program writes the instances of its effects itself, or declares an effect with an effect declaration, which generates them (see `notes/Effect.md`).
 * There are no operations to move between `rev` and other effects beyond what a program defines itself.

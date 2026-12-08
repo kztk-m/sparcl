@@ -1,0 +1,18 @@
+-- It is intentional that this program causes a type error.
+-- The effect has no instance of InvertibleEffectR, since no instance of
+-- InternalInvertibleArrowR implements it.
+
+import Base.Internal
+
+data MyBij a b = MyBij (a -> b) (b -> a)
+
+instance bijArr : InternalArrowR MyBij where
+    def internalArr (Bij f g) = MyBij f g
+    def internalComp (MyBij f g) (MyBij h k) = MyBij (\x -> h (f x)) (\z -> g (k z))
+    def internalFirst (MyBij f g) = MyBij (\(a, x) -> (f a, x)) (\(b, x) -> (g b, x))
+end
+
+effect R via MyBij
+
+sig inv : (rev a -o R b) -> rev b -o R a
+def inv f = invertE f

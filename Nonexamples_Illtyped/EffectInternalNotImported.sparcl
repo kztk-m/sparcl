@@ -1,0 +1,10 @@
+-- It is intentional that this program causes an error.
+-- Base.Internal is not imported implicitly, so InternalArrowR is not in scope.
+
+data Bij a b = Bij (a -> b) (b -> a)
+
+instance InternalArrowR Bij where
+    def internalArr f g = Bij f g
+    def internalComp (Bij f g) (Bij h k) = Bij (\x -> h (f x)) (\z -> g (k z))
+    def internalFirst (Bij f g) = Bij (\(a, x) -> (f a, x)) (\(b, x) -> (g b, x))
+end

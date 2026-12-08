@@ -385,7 +385,7 @@ topDecls :: (Monad m) => P m (Decls 'Parsing (Loc (TopDecl 'Parsing)))
 topDecls = Decls () <$> P.many topDecl
 
 topDecl :: (Monad m) => P m (Loc (TopDecl 'Parsing))
-topDecl = typeDecl <|> dataDecl <|> externalDecl <|> (fmap DDecl <$> localDecl) <|> classDecl <|> instanceDecl
+topDecl = typeDecl <|> dataDecl <|> externalDecl <|> (fmap DDecl <$> localDecl) <|> classDecl <|> instanceDecl <|> effectDecl
   where
     tyLHS = do
       c <- L.lexeme sp conName
@@ -733,6 +733,18 @@ classDecl = loc $ do
   sups <- fromMaybe [] <$> P.optional (keyword "extends" *> appTy `P.sepBy1` comma)
   d <- whereClauseWith (introForAllExcept (map tyBinderName bs))
   return $ DClass c bs sups d
+
+-- effect {{H1}} -> ... -> {{Hk}} -> R a1 ... an via T [using e1, ..., em]
+effectDecl :: (Monad m) => P m (Loc (TopDecl 'Parsing))
+effectDecl = loc $ do
+  void $ keyword "effect"
+  hs <- P.many (instBraces typeExpr <* rightArrow)
+  r <- L.lexeme sp conName
+  bs <- P.many tyBinder
+  void $ keyword "via"
+  t <- appTy
+  us <- fromMaybe [] <$> P.optional (keyword "using" *> expr `P.sepBy1` comma)
+  return $ DEffect hs r bs t us
 
 -- instance [x :] {{S1}} -> ... -> C t1 ... tn [where ... end]
 instanceDecl :: (Monad m) => P m (Loc (TopDecl 'Parsing))

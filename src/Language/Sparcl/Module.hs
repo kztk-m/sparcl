@@ -31,6 +31,7 @@ import Language.Sparcl.Pretty hiding ((<$>))
 
 import Language.Sparcl.Core.Syntax
 import Language.Sparcl.Desugar
+import Language.Sparcl.EffectImpl (effectHooks)
 import Language.Sparcl.Exception
 import Language.Sparcl.Renaming
 import qualified Language.Sparcl.Surface.Syntax as Surf
@@ -120,9 +121,13 @@ runLoaderWith stdlib sp dl tc prims mc (Loader m) = do
   r <- newIORef M.empty
   runReaderT m (LoadContext{lcStdlibDir = stdlib, lcSearchPath = sp, lcDebugLevel = dl, lcTC = tc, lcModuleContext = mc, lcModuleTable = r, lcPrimitives = prims})
 
--- | Implementations of the external values of the standard modules.
+-- | The values implemented by the processor.
 primitiveValues :: M.Map Name Value
-primitiveValues =
+primitiveValues = M.union externalValues effectHooks
+
+-- | Implementations of the external values of the standard modules.
+externalValues :: M.Map Name Value
+externalValues =
   M.fromList
     [ base "+" |-> intOp (+)
     , base "-" |-> intOp (-)
@@ -444,7 +449,7 @@ interpDecls mCurrentModuleName decls interp = do
   -- (decls', newDefinedNames, newOpTable, newDataTable, newSynTable) <-
   --        liftIO $ runDesugar mod definedNames opTable (desugarTopDecls decls)
 
-  (renamedDecls, tyDecls, synDecls, classDecls, instDecls, newNames, newOpTable, (extValues, extTypes)) <-
+  (renamedDecls, tyDecls, synDecls, classDecls, instDecls, effectDecls, newNames, newOpTable, (extValues, extTypes)) <-
     liftIO $ either nameError return $ runRenaming nameTable opTable $ renameTopDecls currentModule decls
 
   extValueEnv <- checkExternals currentModule extValues extTypes
@@ -467,11 +472,11 @@ interpDecls mCurrentModuleName decls interp = do
   debugPrint 1 $ text "Type checking ..."
   debugPrint 2 $ text "under ty env" </> pprMap tyEnv
 
-  (typedDecls, nts, _dataDecls', _typeDecls', newCTypeTable, newSynTable, newClassTable, newInstTable, typedDefaults, typedInsts) <- do
+  (typedDecls, nts, _dataDecls', _typeDecls', newCTypeTable, newSynTable, newClassTable, newInstTable, typedDefaults, typedInsts, typedEffectInsts) <- do
     tc <- askTC
     liftIO $
       execTCWith tc conEnv tyEnv synEnv classEnv instEnv $
-        inferTopDecls renamedDecls tyDecls synDecls classDecls instDecls extValues
+        inferTopDecls renamedDecls tyDecls synDecls classDecls instDecls effectDecls extValues
 
   debugPrint 1 $ text "Type checking Ok."
   debugPrint 1 $ text "Desugaring ..."
@@ -482,7 +487,7 @@ interpDecls mCurrentModuleName decls interp = do
       execTC tc $
         withClassesAndInstances allClasses M.empty $
           runDesugar $
-            desugarTopDecls newClassTable allClasses typedDefaults typedInsts typedDecls
+            desugarTopDecls newClassTable allClasses typedDefaults typedInsts typedEffectInsts typedDecls
 
   debugPrint 1 $ text "Desugaring Ok."
   debugPrint 2 $ text "Desugared:" <> line <> align (vcat (map (\(x, _, e) -> ppr (x, e)) bind))
@@ -498,7 +503,8 @@ interpDecls mCurrentModuleName decls interp = do
   -- for de
 
   valEnv <- asks (mcValueTable . lcModuleContext)
-  newValueEnv <- (extValueEnv ++) <$> liftIO (interp (M.union (M.fromList extValueEnv) valEnv) bind)
+  hooks <- asks (M.filterWithKey (\n _ -> isEffectHookName n) . lcPrimitives)
+  newValueEnv <- (extValueEnv ++) <$> liftIO (interp (M.unions [M.fromList extValueEnv, hooks, valEnv]) bind)
   let !() = rnf $ map snd newValueEnv
 
   let newNameTable =
@@ -536,13 +542,16 @@ checkExternals mo extValues extTypes = do
     unless (S.member n primitiveTypes) $
       staticError $ nest 2 $ vcat [ppr loc, text "No built-in external type:" <+> ppr n]
   let declared = S.fromList (map (fst . unLoc) extValues ++ map unLoc extTypes)
-      missing = [n | n <- M.keys prims ++ S.toList primitiveTypes, moduleOf n == Just mo, not (S.member n declared)]
+      missing = [n | n <- M.keys prims ++ S.toList primitiveTypes, isUser n, moduleOf n == Just mo, not (S.member n declared)]
   unless (null missing) $
     staticError $ nest 2 $ vcat [text "Module" <+> ppr mo <+> text "must declare as external:", vcat (map ppr missing)]
   pure vs
   where
     moduleOf (Original m _ _) = Just m
     moduleOf _ = Nothing
+
+    isUser (Original _ (User _) _) = True
+    isUser _ = False
 
 nameError :: (Pretty t) => (t, Doc) -> a
 nameError (l, d) = staticError (nest 2 (ppr l </> d))

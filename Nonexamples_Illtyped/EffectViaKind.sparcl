@@ -1,0 +1,4 @@
+-- It is intentional that this program causes a type error.
+-- The type after via must have kind Type -> Type -> Type.
+
+effect R via Int

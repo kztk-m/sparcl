@@ -463,6 +463,7 @@ renameTopDecls ::
                [Loc (Name, [TyBinder 'Renaming], LTy 'Renaming)],
                [Loc ClassDeclR],
                [Loc InstDeclR],
+               [Loc EffectDeclR],
                BoundVars,
                OpTable,
                ([Loc (Name, LTy 'Renaming)], [Loc Name])) -- external values and types
@@ -482,6 +483,7 @@ renameTopDecls currentModule (Decls _ topdecls) = do
                      Loc loc (DClass c xs sups cds) <- topdecls ]
   let instDecls = [ (loc, maybe (System (NInstance k)) unBare mx, ty, declList ids) |
                     (k, Loc loc (DInst mx ty ids)) <- zip [0..] [ d | d@(Loc _ DInst {}) <- topdecls ] ]
+  let effectDecls = [ (loc, hs, unBare r, bs, t, us) | Loc loc (DEffect hs r bs t us) <- topdecls ]
 
   let ns  = [ n | (_, n, _) <- defs ]
   let extNames = [ (loc, n) | (loc, n, _) <- extSigs ]
@@ -499,6 +501,7 @@ renameTopDecls currentModule (Decls _ topdecls) = do
               ++ [ c | (_, c, _, _, _) <- classDecls ]
               ++ map snd methods
               ++ [ n | (_, n, _, _) <- instDecls ]
+              ++ [ r | (_, _, r, _, _, _) <- effectDecls ]
   -- FIXME: check there is no overlaps in names.
   -- For now, only methods, named instances and external values are checked.
   let valueNames = [ (loc, n) | (loc, n, _) <- defs ] ++ methods ++ namedInsts ++ extNames
@@ -557,11 +560,13 @@ renameTopDecls currentModule (Decls _ topdecls) = do
       local (\rnEnv -> rnEnv { rnOpTable = M.union opTable (rnOpTable rnEnv) }) $ do
         classDecls' <- mapM renameClassDecl classDecls
         instDecls'  <- mapM renameInstDecl instDecls
+        effectDecls' <- mapM renameEffectDecl effectDecls
         return (ds',
                 dataDecls',
                 typeDecls',
                 classDecls',
                 instDecls',
+                effectDecls',
                 S.fromList $ map toOrig names,
                 M.union opTable classOpTable,
                 (extSigs', extTypes))
@@ -620,6 +625,19 @@ renameTopDecls currentModule (Decls _ topdecls) = do
         return $ Loc l (DDef m' pcs')
 
       return $ Loc loc (toOrig n, ty', ims')
+
+    renameEffectDecl (loc, hs, r, bs, t, us) = do
+      let tyns  = binderBases bs
+      let tyns' = zipWith Alpha [0..] tyns
+      let nm = M.fromList $ zip tyns tyns'
+      bs' <- renameTyBinders bs tyns'
+      hs' <- mapM (renameTy (length tyns) nm) hs
+      t'  <- renameTy (length tyns) nm t
+      us' <- mapM (fmap fst . renameExp 0 M.empty) us
+      return $ Loc loc (toOrig r, bs', hs', t', us')
+
+-- | Renamed effect declaration.
+type EffectDeclR = (Name, [TyBinder 'Renaming], [LTy 'Renaming], LTy 'Renaming, [LExp 'Renaming])
 
 -- | Renamed class: name, parameters, superclasses, method sigs, default methods.
 type ClassDeclR = (Name, [TyBinder 'Renaming], [LTy 'Renaming], [Loc (Name, LTy 'Renaming)], [LDecl 'Renaming])

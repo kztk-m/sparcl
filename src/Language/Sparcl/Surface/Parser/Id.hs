@@ -69,6 +69,7 @@ keyWords = ["local", "let", "let1", "in", "if", "then", "else", "where", "end",
             "sig", "def", "data", "type", "fixity", "external",
             "lift", "unlift", "pin",
             "revdo", "class", "instance", "extends",
+            "effect", "via", "using",
             "Type", "Multiplicity" ]
 
 varName :: Monad m => P m SurfaceName

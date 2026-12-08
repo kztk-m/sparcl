@@ -1,0 +1,47 @@
+-- effect declarations: new type constructors for effects over rev,
+-- implemented by arrows of Base.Internal.
+
+import Base.Internal
+
+data MyBij a b = MyBij (a -> b) (b -> a)
+
+instance bijArr : InternalArrowR MyBij where
+    def internalArr (Bij f g) = MyBij f g
+    def internalComp (MyBij f g) (MyBij h k) = MyBij (\x -> h (f x)) (\z -> g (k z))
+    def internalFirst (MyBij f g) = MyBij (\(a, x) -> (f a, x)) (\(b, x) -> (g b, x))
+end
+
+-- pairs of functions that also thread a state
+data StBij s a b = StBij ((s, a) -> (s, b)) ((s, b) -> (s, a))
+
+instance InternalArrowR (StBij s) where
+    def internalArr (Bij f g) = StBij (\(s, a) -> (s, f a)) (\(s, b) -> (s, g b))
+    def internalComp (StBij f g) (StBij h k) = StBij (\p -> h (f p)) (\q -> g (k q))
+    def internalFirst (StBij f g) =
+        StBij (\(s, (a, x)) -> case f (s, a) of (s1, b) -> (s1, (b, x)) end)
+              (\(s, (b, x)) -> case g (s, b) of (s1, a) -> (s1, (a, x)) end)
+end
+
+class Eq a where
+    sig eq : a -> a -> Bool
+end
+
+effect RB via MyBij
+
+effect RB2 via MyBij using bijArr
+
+effect RS s via StBij s
+
+effect {{Eq s}} -> RE s via StBij s
+
+-- An effect is a type constructor taking the result type last.
+
+sig idRB : RB Int -o RB Int
+def idRB x = x
+
+data Box s = Box (RS s Int)
+
+data Wrap (f : Type -> Type) = Wrap (f Int)
+
+sig unwrap : Wrap (RE Int) -> RE Int Int
+def unwrap (Wrap x) = x
