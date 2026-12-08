@@ -38,12 +38,6 @@ data List a = Nil | Cons a (List a)
 sig const : forall a p q. (a # p -> a # q -> Bool) -> a -> rev a 
 def const eq c = lift (\_ -> c) (\c' -> case eq c c' of True -> () end) (rev ())
 
-sig invert : forall a b. (rev a -o rev b) -> rev b -o rev a 
-def invert h = 
-   case unlift h of 
-   | (f, g) -> lift g f 
-   end
-
 sig decR : Huff -> rev (List Bit) -o rev (Symbol, List Bit)
 def decR (Lf s)   ys = rev (const eqChar s, ys) 
        | (Br l r) ys = case ys of 
@@ -52,7 +46,7 @@ def decR (Lf s)   ys = rev (const eqChar s, ys)
          end 
 
 sig encR : Huff -> rev Symbol -o rev (List Bit) -o rev (List Bit) 
-def encR h s ys = invert (decR h) (rev (s, ys))
+def encR h s ys = invertE (decR h) (rev (s, ys))
 
 sig member : Symbol -> Huff -> Bool 
 def member s (Lf s')  = eqChar s s' 

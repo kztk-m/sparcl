@@ -8,9 +8,7 @@ module Language.Sparcl.Desugar (
   runDesugar,
 ) where
 
-import Data.Function (on)
-import Data.IORef (readIORef)
-import Data.List (groupBy)
+import Data.IORef (IORef, readIORef)
 import qualified Data.Map as M
 import Data.Void
 
@@ -20,6 +18,7 @@ import Control.Monad.State
 
 import Language.Sparcl.Exception (cannotHappen)
 import Language.Sparcl.SrcLoc
+import Language.Sparcl.Surface.PatSeparation
 import qualified Language.Sparcl.Surface.Syntax as S
 
 import Language.Sparcl.Name
@@ -72,11 +71,7 @@ desugarExp (Loc _ expr) = go expr
     go (S.Lit l) = return $ C.Lit l
     go (S.App e1 a2) =
       mkApp <$> desugarExp e1 <*> desugarExp (S.argExp a2)
-    go (S.InstHole () _ ref) = do
-      sol <- liftIO $ readIORef ref
-      case sol of
-        Just e -> desugarExp e
-        Nothing -> cannotHappen $ text "desugarExp: an unfilled instance hole"
+    go (S.InstHole () _ ref) = desugarHole ref
     go (S.Abs ps e) | Just xs <- checkAllVars ps = do
       e' <- desugarExp e
       pure $ foldr C.Abs e' xs
@@ -142,7 +137,14 @@ desugarExp (Loc _ expr) = go expr
         return $ foldr C.Abs b xs
     go (S.RDO as er) = go (unLoc $ desugarRDO as er)
 
-desugarRDO :: [(S.LPat 'TypeCheck, Loc (S.Exp 'TypeCheck))] -> Loc (S.Exp 'TypeCheck) -> Loc (S.Exp 'TypeCheck)
+desugarHole :: IORef (Maybe (S.LExp 'TypeCheck)) -> Desugar (C.Exp Name)
+desugarHole ref = do
+  sol <- liftIO $ readIORef ref
+  case sol of
+    Just e -> desugarExp e
+    Nothing -> cannotHappen $ text "desugarHole: an unfilled instance hole"
+
+desugarRDO ::[(S.LPat 'TypeCheck, Loc (S.Exp 'TypeCheck))] -> Loc (S.Exp 'TypeCheck) -> Loc (S.Exp 'TypeCheck)
 desugarRDO = go [] id
   where
     app e1 e2 = noLoc (S.App e1 (S.ExplicitArg e2))
@@ -166,12 +168,6 @@ makeTupleExpC es = C.Con (nameTuple (length es)) es
 makeRTupleExpC :: [C.Exp Name] -> C.Exp Name
 makeRTupleExpC [e] = e
 makeRTupleExpC es = C.RCon (nameTuple (length es)) es
-
-makeTuplePatS :: [S.LPat 'TypeCheck] -> S.LPat 'TypeCheck
-makeTuplePatS [p] = p
-makeTuplePatS ps = noLoc (S.PCon (nameTuple len, T.conTy2Ty $ tupleConTy len) ps)
-  where
-    len = length ps
 
 makeTuplePatC :: [C.Pat Name] -> C.Pat Name
 makeTuplePatC [p] = p
@@ -259,48 +255,6 @@ desugarRHS pcs = withNewNames len $ \ns -> do
       [] -> 0
       (ps, _) : _ -> length ps
 
-data CPat
-  = CPHole
-  | CPVar !Name
-  | CPCon !Name ![CPat]
-  --          | CPBang CPat
-  deriving (Eq, Show)
-
-instance Pretty CPat where
-  pprPrec _ CPHole = text "_"
-  pprPrec _ (CPVar n) = ppr n
-  pprPrec _ (CPCon n []) = ppr n
-  pprPrec k (CPCon n ps) = parensIf (k > 0) $ ppr n <+> hsep (map (pprPrec 1) ps)
-
---  pprPrec _ (CPBang p)   = text "!" <> pprPrec 1 p
-
--- | 'separatePat' separate a unidirectional pattern from a pattern.
---   For example, for a patter @Cons a (rev b)@, it returns
---   @Cons a _@ and @[b]@. Extracted reversible patterns are ordered
---   from left-to-right. For example, for @Cons (rev a) (rev b)@
---   it generates @Cons _ _@ and @[a,b]@.
-separatePat :: S.LPat 'TypeCheck -> (CPat, [S.LPat 'TypeCheck])
-separatePat pat = go False (unLoc pat)
-  where
-    go _ (S.PVar (x, _ty)) = (CPVar x, [])
-    go b (S.PCon (c, _ty) ps) =
-      let (ps', subs) = gos b ps
-      in  (CPCon c ps', subs)
-    go _ (S.PREV p) = (CPHole, [p])
-    go _ (S.PWild (x, _ty)) =
-      -- (if b then CPVar x else CPBang (CPVar x), [])
-      (CPVar x, [])
-    go b (S.PInst p) = go b (unLoc p)
-    -- go _ (S.PBang p) =
-    --   let (p', subs) = go True (unLoc p)
-    --   in (CPBang p', subs)
-
-    gos _ [] = ([], [])
-    gos b (p : ps) =
-      let (p', subsP) = go b (unLoc p)
-          (ps', subsPs) = gos b ps
-      in  (p' : ps', subsP ++ subsPs)
-
 -- |
 -- 'fillCPat' does the opposite of 'separatePat', but it generates
 -- 'C.Pat' instead of 'S.Pat'.
@@ -329,11 +283,11 @@ convertClauseR (S.Clause body ws wi) = do
   body' <- desugarExp (noLoc $ S.Let ws body)
   we' <- case wi of
     Just e -> desugarExp e
-    Nothing -> generateWithExp body'
+    Nothing -> constTrue
   return (body', we')
-  where
-    generateWithExp _ = withNewName $ \n ->
-      return $ C.Abs n $ C.Con conTrue []
+
+constTrue :: Desugar (C.Exp Name)
+constTrue = withNewName $ \n -> return $ C.Abs n $ C.Con conTrue []
 
 -- generateWithExp _ = withNewName $ \n -> withNewName $ \n' ->
 --   -- FIXME: more sophisticated with-exp generation.
@@ -341,18 +295,24 @@ convertClauseR (S.Clause body ws wi) = do
 
 desugarAlts :: [(S.LPat 'TypeCheck, S.Clause 'TypeCheck)] -> Desugar [(C.Pat Name, C.Exp Name)]
 desugarAlts alts = do
-  let alts' =
-        map
-          ( \(p, c) ->
-              let (cp, subs) = separatePat p
-              in  (cp, subs, c)
-          )
-          alts
   -- grouping alts that have the same unidir patterns.
-  debugPrint 3 $ text "Common patterns:" <+> ppr [cp | (cp, _, _) <- alts']
-  let altss = groupBy ((==) `on` (\(cp, _, _) -> cp)) alts'
-  mapM makeBCases altss
+  let altss = groupAlts alts
+  debugPrint 3 $ text "Common patterns:" <+> ppr [cp | (cp, _, _) <- concat altss]
+  mapM makeGroup altss
   where
+    makeGroup [(cp, subs, c)]
+      | any isRevStarPart subs = makeRevStarCase cp subs c
+    makeGroup ralts
+      | any (\(_, subs, _) -> any isRevStarPart subs) ralts =
+          cannotHappen $ text "desugarAlts: a rev* clause that is not alone in its group"
+      | otherwise = makeBCases [(cp, map revPat subs, c) | (cp, subs, c) <- ralts]
+
+    isRevStarPart (RevStarPart _ _) = True
+    isRevStarPart (RevPart _) = False
+
+    revPat (RevPart p) = p
+    revPat (RevStarPart _ p) = p
+
     makeBCases :: [(CPat, [S.LPat 'TypeCheck], S.Clause 'TypeCheck)] -> Desugar (C.Pat Name, C.Exp Name)
     makeBCases [] = error "Cannot happen"
     makeBCases ((cp, [], c) : _) = do
@@ -377,6 +337,48 @@ desugarAlts alts = do
         return (outP, C.RCase re0 pes)
       where
         len = length firstSub
+
+-- | A clause with rev* patterns.
+makeRevStarCase :: CPat -> [RevPart] -> S.Clause 'TypeCheck -> Desugar (C.Pat Name, C.Exp Name)
+makeRevStarCase cp subs c = withNewNames (length subs) $ \xs -> do
+  let parts = zip xs subs
+      revs = [(x, p) | (x, RevPart p) <- parts]
+      stars = [(x, h, p) | (x, RevStarPart h p) <- parts]
+  body <- foldr revStarBind (convertClauseU c) stars
+  e <-
+    if null revs
+      then pure body
+      else do
+        rp <- makeTuplePatC <$> mapM (desugarPat . snd) revs
+        w <- constTrue
+        pure $ C.RCase (makeRTupleExpC [C.Var x | (x, _) <- revs]) [(rp, body, w)]
+  return (fillCPat cp [C.PVar x | x <- xs], e)
+
+-- | Binds the variables of a rev* pattern for a body.
+revStarBind :: (Name, S.XPREVStar 'TypeCheck, S.LPat 'TypeCheck) -> Desugar (C.Exp Name) -> Desugar (C.Exp Name)
+revStarBind (x, (_, ref), p) k = do
+  p' <- desugarPat p
+  case p' of
+    C.PVar y -> mkApp . C.Abs y <$> k <*> pure (C.Var x)
+    _ -> do
+      d <- desugarHole ref
+      let unpairE = mkApp (C.Var nameUnpairE) d
+          ununitE = mkApp (C.Var nameUnunitE) d
+      let ys = C.freeVarsP p'
+          proj e = C.RCase (C.Var x) . (\w -> [(p', e, w)]) <$> constTrue
+      case ys of
+        [] -> do
+          e <- proj (makeRTupleExpC [])
+          mkApp (mkApp ununitE e) <$> k
+        [y] -> mkApp . C.Abs y <$> k <*> proj (C.Var y)
+        _ -> do
+          e <- proj (foldr1 (\a b -> makeRTupleExpC [a, b]) (map C.Var ys))
+          unpairs unpairE e ys
+  where
+    unpairs unpairE e [y1, y2] = mkApp (mkApp unpairE e) . C.Abs y1 . C.Abs y2 <$> k
+    unpairs unpairE e (y : ys) = withNewName $ \r ->
+      mkApp (mkApp unpairE e) . C.Abs y . C.Abs r <$> unpairs unpairE (C.Var r) ys
+    unpairs _ _ _ = cannotHappen $ text "revStarBind: fewer than two variables"
 
 desugarPat :: S.LPat 'TypeCheck -> Desugar (C.Pat Name)
 desugarPat = go . unLoc

@@ -1,0 +1,132 @@
+-- rev* patterns: the body is in an EffectR (Base), with rev (Base's
+-- instance) and a reversible state as instances.
+
+data Maybe a = Nothing | Just a
+
+sig fwd : (rev a -o rev b) -> a -> b
+def fwd f = case unlift f of (x, _) -> x end
+
+sig bwd : (rev a -o rev b) -> b -> a
+def bwd f = case unlift f of (_, x) -> x end
+
+data RState s a = RState (rev s -o rev (s, a))
+
+sig runRState : RState s a -o rev s -o rev (s, a)
+def runRState (RState f) = f
+
+instance EffectR (RState s) where
+    def pureR x = RState (\s -> rev (s, x))
+    def bindR (RState f) k = RState (\s -> case f s of rev (s1, a) -> runRState (k a) s1 end)
+    def unpairE p k = RState (\s -> case p of rev (a, b) -> runRState (k a b) s end)
+    def ununitE u m = RState (\s -> case u of rev () -> runRState m s end)
+end
+
+-- returns the old state and adds the argument to the state
+sig accS : rev Int -o RState Int Int
+def accS x = RState (\s -> lift (\(s0, x0) -> (s0 + x0, s0)) (\(s1, y) -> (y, s1 - y)) (rev (s, x)))
+
+sig runS : (rev a -o RState Int b) -> rev (Int, a) -o rev (Int, b)
+def runS f (rev (s, a)) = runRState (f a) s
+
+-- m = rev
+
+sig swapR : rev (a, b) -o rev (b, a)
+def swapR (rev* (a, b)) = rev (b, a)
+
+sig rotR : rev (a, (b, c)) -o rev (c, (a, b))
+def rotR = \(rev* (a, (b, c))) -> rev (c, rev (a, b))
+
+sig unJustR : rev (Maybe a) -o rev a
+def unJustR x = let rev* (Just y) <- x in y
+
+sig sndR : rev ((), a) -o rev a
+def sndR x = case x of rev* ((), a) -> a end
+
+sig unitF : rev () -o rev Int -o rev Int
+def unitF (rev* ()) y = y
+
+-- clauses told apart by a non-rev argument; rev and rev* together
+sig pick : Bool -> rev (a, a) -o rev a -o rev (a, (a, a))
+def pick True  (rev* (a, b)) (rev c) = rev (a, rev (b, c))
+       | False (rev* (a, b)) (rev c) = rev (c, rev (a, b))
+
+-- under a constructor pattern
+data Tagged a = Tagged Bool a
+
+sig untag : Tagged (rev (a, a)) -o rev (a, a)
+def untag (Tagged True  (rev* (a, b))) = rev (b, a)
+        | (Tagged False (rev* (a, b))) = rev (a, b)
+
+-- any EffectR
+
+sig swapM : {{EffectR m}} -> rev (a, b) -o m (b, a)
+def swapM (rev* (x, y)) = pureR (rev (y, x))
+
+-- m = RState Int
+
+sig sum3 : rev (Int, (Int, Int)) -o RState Int (Int, (Int, Int))
+def sum3 (rev* (a, (b, c))) =
+    bindR (accS a) (\a1 ->
+    bindR (accS b) (\b1 ->
+    bindR (accS c) (\c1 -> pureR (rev (a1, rev (b1, c1))))))
+
+sig justS : rev (Maybe Int) -o RState Int Int
+def justS (rev* (Just x)) = accS x
+
+sig unitS : rev ((), Int) -o RState Int Int
+def unitS (rev* (u, x)) = unitS1 u x
+
+sig unitS1 : rev () -o rev Int -o RState Int Int
+def unitS1 (rev* ()) x = accS x
+
+def t1 = fwd swapR (1, 2)
+def t2 = bwd swapR (1, 2)
+def t3 = fwd rotR (1, (2, 3))
+def t4 = bwd rotR (3, (1, 2))
+def t5 = fwd unJustR (Just 5)
+def t6 = bwd unJustR 5
+def t7 = fwd sndR ((), 7)
+def t8 = bwd sndR 7
+def t9 = fwd (\(rev (u, y)) -> unitF u y) ((), 4)
+def t10 = bwd (\(rev (u, y)) -> unitF u y) 4
+def t11 = fwd (\(rev (p, c)) -> pick True p c) ((1, 2), 3)
+def t12 = fwd (\(rev (p, c)) -> pick False p c) ((1, 2), 3)
+def t13 = bwd (\(rev (p, c)) -> pick False p c) (3, (1, 2))
+def t14 = fwd (\p -> swapM p) (1, 2)
+def t15 = fwd (runS swapM) (10, (1, 2))
+def t16 = bwd (runS swapM) (10, (2, 1))
+def t17 = fwd (runS sum3) (0, (1, (2, 3)))
+def t18 = bwd (runS sum3) (6, (0, (1, 3)))
+def t19 = fwd (runS justS) (10, Just 5)
+def t20 = bwd (runS justS) (15, 10)
+def t21 = fwd (runS unitS) (1, ((), 2))
+def t22 = bwd (runS unitS) (3, 1)
+def t23 = fwd (\p -> untag (Tagged True p)) (1, 2)
+def t24 = bwd (\p -> untag (Tagged False p)) (1, 2)
+
+-- Expected values
+
+def t1' = (2, 1)
+def t2' = (2, 1)
+def t3' = (3, (1, 2))
+def t4' = (1, (2, 3))
+def t5' = 5
+def t6' = Just 5
+def t7' = 7
+def t8' = ((), 7)
+def t9' = 4
+def t10' = ((), 4)
+def t11' = (1, (2, 3))
+def t12' = (3, (1, 2))
+def t13' = ((1, 2), 3)
+def t14' = (2, 1)
+def t15' = (10, (2, 1))
+def t16' = (10, (1, 2))
+def t17' = (6, (0, (1, 3)))
+def t18' = (0, (1, (2, 3)))
+def t19' = (15, 10)
+def t20' = (10, Just 5)
+def t21' = (3, 1)
+def t22' = (1, ((), 2))
+def t23' = (2, 1)
+def t24' = (1, 2)

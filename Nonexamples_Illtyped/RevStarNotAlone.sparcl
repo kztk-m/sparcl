@@ -1,0 +1,6 @@
+-- It is intentional that this program causes a type error.
+-- A clause with a rev* pattern shares its non-rev part with another clause.
+
+sig f : rev (Int, Int) -o rev (Int, Int)
+def f (rev* (a, b)) = rev (b, a)
+    | (rev (a, b))  = rev (a, b)

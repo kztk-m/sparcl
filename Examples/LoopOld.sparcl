@@ -1,11 +1,6 @@
 data Either a b = Left a 
                 | Right b 
 
-def invert h = 
-    case unlift h of 
-      (f, g) -> lift g f 
-    end  
-
 def firstR f (rev (a, b)) = rev (f a, b) 
 
 sig trace : (rev a -o rev (a, a)) -> 
@@ -15,7 +10,7 @@ def trace dup f x =
    case dup x of 
      rev (x, x') -> 
       case firstR f (go f (rev (f (rev Left x), rev Left x'))) of 
-        rev (Left y, Left y') -> invert dup (rev (y, y'))
+        rev (Left y, Left y') -> invertE dup (rev (y, y'))
       end
    end 
 

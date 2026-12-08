@@ -198,7 +198,7 @@ restrictNames ns mi =
           , mcTypeTable = M.restrictKeys (mcTypeTable mc) (S.union ns' reachableTyNames)
           , mcConTable = restrict (mcConTable mc)
           , mcSynTable = restrict (mcSynTable mc)
-          , mcValueTable = M.filterWithKey (\n _ -> S.member n ns' || isImplicitValueName (mcInstTable mc) n) (mcValueTable mc)
+          , mcValueTable = M.filterWithKey (\n _ -> S.member n ns' || isImplicitValueName (mcClassTable mc) (mcInstTable mc) n) (mcValueTable mc)
           , mcClassTable = mcClassTable mc
           , mcInstTable = mcInstTable mc
           }
@@ -235,10 +235,13 @@ restrictNames ns mi =
             else
               Just res
 
--- | Values referred to by generated code: instances, superclass projections and default methods.
-isImplicitValueName :: InstTable -> Name -> Bool
-isImplicitValueName insts n =
-  isSuperProjName n || isDefaultName n || any (M.member n) (M.elems insts)
+-- | Values referred to by generated code: instances, superclass projections, default methods and class methods.
+isImplicitValueName :: ClassTable -> InstTable -> Name -> Bool
+isImplicitValueName classes insts n =
+  isSuperProjName n
+    || isDefaultName n
+    || any (M.member n) (M.elems insts)
+    || any (any ((== n) . fst) . ciMethods) (M.elems classes)
 
 -- | Finds the file of a module, in the standard library directory first.
 searchModule :: ModuleName -> Loader v FilePath
@@ -390,7 +393,7 @@ readExp str = do
         debugPrint 1 $ text "Desugaring expression..."
         desugaredExp <- do
           tc <- askTC
-          liftIO $ execTC tc $ runDesugar $ desugarExp typedExp
+          liftIO $ execTC tc $ withClassesAndInstances classTable M.empty $ runDesugar $ desugarExp typedExp
         debugPrint 1 $ text "Desugaring Ok."
         debugPrint 2 $ nest 2 $ vsep [text "Desugared:", align (ppr desugaredExp)]
 
@@ -472,12 +475,14 @@ interpDecls mCurrentModuleName decls interp = do
 
   debugPrint 1 $ text "Type checking Ok."
   debugPrint 1 $ text "Desugaring ..."
+  let allClasses = M.union newClassTable classEnv
   bind <- do
     tc <- askTC
     liftIO $
       execTC tc $
-        runDesugar $
-          desugarTopDecls newClassTable (M.union newClassTable classEnv) typedDefaults typedInsts typedDecls
+        withClassesAndInstances allClasses M.empty $
+          runDesugar $
+            desugarTopDecls newClassTable allClasses typedDefaults typedInsts typedDecls
 
   debugPrint 1 $ text "Desugaring Ok."
   debugPrint 2 $ text "Desugared:" <> line <> align (vcat (map (\(x, _, e) -> ppr (x, e)) bind))
@@ -512,8 +517,8 @@ interpDecls mCurrentModuleName decls interp = do
                 , mcSynTable = newSynTable
                 , mcTypeTable = M.fromList nts
                 , mcConTable = newCTypeTable
-                , mcValueTable = M.union (M.fromList newValueEnv) (M.filterWithKey (\n _ -> isImplicitValueName instEnv n) valEnv)
-                , mcClassTable = M.union newClassTable classEnv
+                , mcValueTable = M.union (M.fromList newValueEnv) (M.filterWithKey (\n _ -> isImplicitValueName classEnv instEnv n) valEnv)
+                , mcClassTable = allClasses
                 , mcInstTable = mergeInstTable newInstTable instEnv
                 }
           }

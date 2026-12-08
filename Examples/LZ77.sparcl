@@ -10,9 +10,6 @@ def fst (x, _) = x
 sig snd : forall a b. (a, b) -> b
 def snd (_, x) = x
 
-sig invert : forall a b. (rev a -o rev b) -> rev b -o rev a
-def invert f = let (x, y) <- unlift f in lift y x
-
 sig fwd : forall a b. (rev a -o rev b) -> a -> b
 def fwd = fst . unlift
 
@@ -26,7 +23,7 @@ def const eq c =
        (rev ())
 
 sig delete : (a # p -> a # q -> Bool) -> a -> rev a -o rev ()
-def delete eq c = invert (\(rev ()) -> const eq c)
+def delete eq c = invertE (\(rev ()) -> const eq c)
 
 sig and : Bool -> Bool -> Bool
 def and True True = True

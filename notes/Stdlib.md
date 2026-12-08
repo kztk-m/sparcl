@@ -61,7 +61,7 @@ The loader matches the external declarations of a module with the processor's ta
 So `external` can be used only in the standard modules, without a check of its own: the entries of the tables are all in `Base` (rule 1), and a user module named `Base` is rejected as a clash (see above).
 The error cases are `Nonexamples_Illtyped/ExternalValue.sparcl` and `Nonexamples_Illtyped/ExternalType.sparcl`.
 
-The type checker refers to some names of `Base` by their fully qualified names (`Base.Bool`, `Base.True`, `Base.Int`, ...), defined in `Name.hs`.
+The type checker refers to some names of `Base` by their fully qualified names (`Base.Bool`, `Base.True`, `Base.Int`, `Base.EffectR`, ...), defined in `Name.hs`.
 The type constructor `rev`, tuples and function types are built in, not declared in `Base`.
 
 
@@ -69,7 +69,15 @@ Contents of `Base`
 ------------------
 
 * the types `Int`, `Char`, `Rational` (external), `Bool`, `Un` and `Many`;
-* the arithmetic operators on `Int` and `Rational` and their fixities, and the comparisons `eqInt`, `leInt`, `ltInt` and the same for `Char` and `Rational` (external).
+* the arithmetic operators on `Int` and `Rational` and their fixities, and the comparisons `eqInt`, `leInt`, `ltInt` and the same for `Char` and `Rational` (external);
+* the class `EffectR` of effects over `rev`, used by `rev*` patterns, its subclasses `InvertibleEffectR` and `PinnableEffectR`, and their instances for `rev` (see `notes/RevStar.md`).
+
+`invertE` of `InvertibleEffectR` replaces the function `invert` that several examples used to define for themselves:
+
+```
+sig delete : (a # p -> a # q -> Bool) -> a -> rev a -o rev ()
+def delete eq c = invertE (\(rev ()) -> const eq c)
+```
 
 
 Implementation

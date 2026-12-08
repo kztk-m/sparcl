@@ -12,7 +12,7 @@ module Language.Sparcl.Typing.Typing (
 import Control.Monad
 import Control.Monad.Except
 import Control.Monad.IO.Class (liftIO)
-import Control.Monad.Reader (asks)
+import Control.Monad.Reader (asks, local)
 import Data.IORef (newIORef, readIORef)
 import Data.Maybe (catMaybes, fromMaybe)
 import Data.Void
@@ -32,6 +32,7 @@ import Language.Sparcl.Surface.Syntax hiding (
   TConstraint (..),
   Ty (..),
  )
+import Language.Sparcl.Surface.PatSeparation (RevPart (..), groupAlts, makeTuplePatS)
 import Language.Sparcl.Typing.Constraint
 import Language.Sparcl.Typing.Instance
 import Language.Sparcl.Typing.TCMonad
@@ -350,6 +351,40 @@ ensureRevTy ty = do
   tryUnify (revTy argTy) ty
   return argTy
 
+-- | Forces a type to the form @m r@.
+ensureInEffect :: Ty -> BodyTy -> TC ()
+ensureInEffect m ty = do
+  argTy <- newMetaTy
+  tryUnify (TyApp m argTy) ty
+
+-- | The goal @EffectR ?m@ shared by the rev* patterns of a binding, if any.
+withRevStarGoal :: [LPat 'Renaming] -> (Maybe Ty -> TC a) -> TC a
+withRevStarGoal ps k
+  | any hasPRevStar ps = do
+      cenv <- asks tcClassEnv
+      unless (M.member nameClassEffectR cenv) $
+        atLocMaybe (locPS ps) $
+          reportError RevStarNoEffectR >> abortTyping
+      m <- TyMetaV <$> newMetaTyVar (arrKi typeKi typeKi)
+      hole <- atLocMaybe (locPS ps) $ newInstGoal (TyCon nameClassEffectR [m])
+      h <- case unLoc hole of
+        InstHole () g ref -> pure (g, ref)
+        _ -> cannotHappen $ text "withRevStarGoal: not a hole"
+      local (\tc -> tc{tcRevStarHole = Just h}) $ k (Just m)
+  | otherwise = local (\tc -> tc{tcRevStarHole = Nothing}) $ k Nothing
+
+-- | A clause with rev* must be the only one in its group.
+checkRevStarGroups :: [(LPat 'TypeCheck, Maybe SrcSpan)] -> TC ()
+checkRevStarGroups pls =
+  forM_ (groupAlts pls) $ \g ->
+    when (length g > 1) $
+      case [l | (_, subs, l) <- g, any isRevStarPart subs] of
+        l : _ -> atLocMaybe l $ reportError RevStarNotAlone
+        [] -> pure ()
+  where
+    isRevStarPart (RevStarPart _ _) = True
+    isRevStarPart (RevPart _) = False
+
 ensureFunTy :: BodyTy -> TC (PolyTy, MultTy, BodyTy)
 ensureFunTy (TyFun m argTy resTy) = pure (argTy, m, resTy)
 ensureFunTy ty = do
@@ -426,6 +461,14 @@ hasPRev (Loc _ p) = go p
     go :: Pat 'Renaming -> Bool
     go (PCon _ ps) = any hasPRev ps
     go (PREV _) = True
+    go _ = False
+
+hasPRevStar :: LPat 'Renaming -> Bool
+hasPRevStar (Loc _ p) = go p
+  where
+    go :: Pat 'Renaming -> Bool
+    go (PCon _ ps) = any hasPRevStar ps
+    go (PREVStar _ _) = True
     go _ = False
 
 checkPatsTyK ::
@@ -558,6 +601,27 @@ checkPatTyWork isUnderRev (Loc loc pat) pmult expected = do
         whenChecking (CheckingMultiplicities x MCLinearity (m2ty m) [one]) $ constrainLessThan m one
 
       return (req, cs, PREV p', bind')
+    go (PREVStar () p) = do
+      when isUnderRev $ do
+        reportError $ Other $ text "rev* patterns cannot be nested in rev or rev* patterns."
+        abortTyping
+
+      h <-
+        asks tcRevStarHole >>= \case
+          Just h -> pure h
+          Nothing -> do
+            reportError $ Other $ text "rev* patterns cannot be used here."
+            abortTyping
+
+      ty <- newMetaTy
+      instantiatePatPoly (revTy ty) expected
+      (req, cs, p', bind) <- checkPatTyWork True p pmult (Check ty)
+      let bind' = map (\(x, t, m) -> (x, revTy t, m)) bind
+
+      forM_ bind' $ \(x, _, m) ->
+        whenChecking (CheckingMultiplicities x MCLinearity (m2ty m) [one]) $ constrainLessThan m one
+
+      return (req, cs, PREVStar h p', bind')
     go (PWild x) = do
       -- this is only possible when pmult is omega
       -- tryUnify pmult (TyMult Omega)
@@ -581,7 +645,7 @@ constrainLessThan (m2ty -> [TyMult Omega]) m2 =
   forM_ (m2ty m2) $ \q -> unify (TyMult Omega) q
 constrainLessThan m1 m2 = addConstraint (msubMult m1 m2)
 
-locPS :: [LPat 'Renaming] -> Maybe SrcSpan
+locPS :: [LPat p] -> Maybe SrcSpan
 locPS [] = Nothing
 locPS ps = Just $ mconcat $ map location ps
 
@@ -788,8 +852,9 @@ checkTy lexp@(Loc loc expr) expectedTy = do
       (slots, resTy) <- alignPatsTy pats eTy
       (pats1, qs, ts, locals) <- expandSlots slots pats
 
-      ((e', umap), pats', bind) <- checkPatsTyK pats1 qs (map Check ts) $ withLocalInsts locals $ do
+      ((e', umap), pats', bind) <- withLocalInsts locals $ withRevStarGoal pats $ \mm -> checkPatsTyK pats1 qs (map Check ts) $ do
         when (any hasPRev pats) $ void $ ensureRevTy resTy
+        forM_ mm $ \m -> ensureInEffect m resTy
         checkTy e (Check resTy)
 
       let xqs = map (\(x, _, q) -> (x, q)) bind
@@ -805,9 +870,10 @@ checkTy lexp@(Loc loc expr) expectedTy = do
       qs <- mapM (const newMetaMult) pats
       qs' <- mapM ty2mult qs
 
-      ((e', retTy, umap), pats', bind) <- checkPatsTyK pats qs' (map Check ts) $ do
+      ((e', retTy, umap), pats', bind) <- withRevStarGoal pats $ \mm -> checkPatsTyK pats qs' (map Check ts) $ do
         res@(_, retTy, _) <- inferTy e
         when (any hasPRev pats) $ void $ ensureRevTy retTy
+        forM_ mm $ \m -> ensureInEffect m retTy
         pure res
 
       let xqs = map (\(x, _, q) -> (x, q)) bind
@@ -824,11 +890,14 @@ checkTy lexp@(Loc loc expr) expectedTy = do
       patMult <- ty2mult =<< newMetaMult
       (e1', ty1, umap1) <- inferTyExpandM e1 patMult
 
-      ((e2', umap2), [p'], bind) <- checkPatsTyK [p] [patMult] [Check ty1] $ do
+      ((e2', umap2), [p'], bind) <- withRevStarGoal [p] $ \mm -> checkPatsTyK [p] [patMult] [Check ty1] $ do
         when (hasPRev p) $ do
           -- When p contains rev, we ensure that expectedTy must the form of rev _
           dummy <- newMetaTy
           instantiatePoly (revTy dummy) expectedTy
+        forM_ mm $ \m -> do
+          dummy <- newMetaTy
+          instantiatePoly (TyApp m dummy) expectedTy
         checkTy e2 expectedTy
 
       let xqs = map (\(x, _, q) -> (x, q)) bind
@@ -926,7 +995,7 @@ checkTy lexp@(Loc loc expr) expectedTy = do
 
           -- (as', bindAs, umapAs) <- withVars [ (n,t) | (n,t,_) <- bind ] $ goAs as
 
-          ((as', bindAs, umapAs), [p'], bind) <- checkPatsTyK [p] [omega] [Check tyE] $ do
+          ((as', bindAs, umapAs), [p'], bind) <- withRevStarGoal [] $ \_ -> checkPatsTyK [p] [omega] [Check tyE] $ do
             goAs as
           let xqs = map (\(x, _, q) -> (x, q)) bind
 
@@ -1111,18 +1180,23 @@ checkAltsTy ::
   -> Multiplication
   -> Expected BodyTy
   -> TC ([(LPat 'TypeCheck, Clause 'TypeCheck)], UseMap)
-checkAltsTy alts patTy q bodyTy =
+checkAltsTy alts patTy q bodyTy = do
   -- parallel $ map checkAltTy alts
-  gatherAltUC =<< mapM checkAltTy alts
+  res@(alts', _) <- gatherAltUC =<< mapM checkAltTy alts
+  checkRevStarGroups [(p, Just (location p)) | (p, _) <- alts']
+  pure res
   where
     checkAltTy (pat, c) = do
       -- (pat', bind) <- checkPatTy pat q patTy
       -- (c', umap)   <- withVars [ (n,t) | (n,t,_) <- bind ] $ checkClauseTy c bodyTy
 
-      ((c', umap), [pat'], bind) <- checkPatsTyK [pat] [q] [Check patTy] $ do
+      ((c', umap), [pat'], bind) <- withRevStarGoal [pat] $ \mm -> checkPatsTyK [pat] [q] [Check patTy] $ do
         when (hasPRev pat) $ do
           dummy <- newMetaTy
           instantiatePoly (revTy dummy) bodyTy
+        forM_ mm $ \m -> do
+          dummy <- newMetaTy
+          instantiatePoly (TyApp m dummy) bodyTy
         checkClauseTy c bodyTy
 
       let xqs = map (\(x, _, qq) -> (x, qq)) bind
@@ -1587,7 +1661,7 @@ inferMutual isTopLevel decls = do
           Nothing -> do
             bodyTy <- newMetaTy
             (args, resTy) <- alignPatsTy (firstPats pcs) bodyTy
-            ((pcs', umap), cs) <- gatherConstraint $ gatherAltUC =<< mapM (checkTyPC loc args resTy) pcs
+            ((pcs', umap), cs) <- gatherConstraint $ checkTyPCs loc args resTy pcs
             pure ((n, loc, Left (cs, bodyTy), pcs'), raiseUse omega umap)
           Just polyTy -> do
             -- defer escape check
@@ -1729,6 +1803,18 @@ firstPats ((ps, _) : _) = ps
 firstPats _ = error "Cannot happen."
 
 -- | Checks a clause of a definition against the slots and the result type.
+-- | Checks the clauses of a definition.
+checkTyPCs ::
+  SrcSpan
+  -> [Slot]
+  -> BodyTy
+  -> [([LPat 'Renaming], Clause 'Renaming)]
+  -> TC ([([LPat 'TypeCheck], Clause 'TypeCheck)], UseMap)
+checkTyPCs loc slots resTy pcs = do
+  res@(pcs', _) <- gatherAltUC =<< mapM (checkTyPC loc slots resTy) pcs
+  checkRevStarGroups [(makeTuplePatS ps, Just (fromMaybe loc (locPS ps))) | (ps, _) <- pcs']
+  pure res
+
 checkTyPC ::
   SrcSpan
   -> [Slot]
@@ -1738,8 +1824,9 @@ checkTyPC ::
 checkTyPC loc slots resTy (ps0, c) = atLoc loc $ do
   (ps, muls, tys, locals) <- expandSlots slots ps0
 
-  ((c', umap), ps', bind) <- checkPatsTyK ps muls (map Check tys) $ withLocalInsts locals $ do
+  ((c', umap), ps', bind) <- withLocalInsts locals $ withRevStarGoal ps0 $ \mm -> checkPatsTyK ps muls (map Check tys) $ do
     when (any hasPRev ps) $ void $ ensureRevTy resTy
+    forM_ mm $ \m -> ensureInEffect m resTy
     checkClauseTy c (Check resTy)
 
   let umap' = raiseUse omega umap
@@ -1759,7 +1846,7 @@ checkSigDefBody loc polyTy pcs = do
   (skVars, TyQual given bodyTy) <- skolemize polyTy
 
   (args, resTy) <- alignPatsTy (firstPats pcs) bodyTy
-  ((pcs', umap), cs) <- gatherConstraint $ gatherAltUC =<< mapM (checkTyPC loc args resTy) pcs
+  ((pcs', umap), cs) <- gatherConstraint $ checkTyPCs loc args resTy pcs
 
   pure (pcs', umap, (skVars, given, cs))
 

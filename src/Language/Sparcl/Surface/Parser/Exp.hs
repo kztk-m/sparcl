@@ -123,10 +123,11 @@ tuplePat =
 pat :: (Monad m) => P m (LPat 'Parsing)
 pat = do
   s <- getSrcLoc
-  m <- P.optional (keyword "rev")
+  -- rev* first: keyword "rev" also accepts the prefix of "rev*".
+  m <- P.optional ((PREVStar () <$ revStar) <|> (PREV <$ keyword "rev"))
   p <- appPat
   case m of
-    Just _ -> return $ Loc (s <> location p) $ PREV p
+    Just f -> return $ Loc (s <> location p) $ f p
     Nothing -> return p
 
 appPat :: (Monad m) => P m (LPat 'Parsing)

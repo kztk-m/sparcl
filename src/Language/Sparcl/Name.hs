@@ -181,6 +181,12 @@ conTrue = nameInBase (User "True")
 conFalse :: Name
 conFalse = nameInBase (User "False")
 
+-- | The class used by rev* patterns, and its methods used by the desugarer.
+nameClassEffectR, nameUnpairE, nameUnunitE :: Name
+nameClassEffectR = nameInBase (User "EffectR")
+nameUnpairE = nameInBase (User "unpairE")
+nameUnunitE = nameInBase (User "ununitE")
+
 nameTuple :: Int -> Name
 nameTuple n =
   let bn = System (NTuple n)

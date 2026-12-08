@@ -24,6 +24,7 @@ module Language.Sparcl.Surface.Syntax (
   mapArg,
   XOp,
   XHole,
+  XPREVStar,
   Clause (..),
   Prec (..),
   Assoc (..),
@@ -366,6 +367,7 @@ data Pat p
   = PVar !(XId p)
   | PCon !(XId p) ![LPat p]
   | PREV !(LPat p)
+  | PREVStar !(XPREVStar p) !(LPat p) -- rev* p
   | PWild !(XPWild p) -- PWild x will be treated as !x after renaming
   | PInst !(LPat p) -- {{p}} (binding an instance argument)
   -- TODO: Add literal pattern
@@ -375,6 +377,12 @@ type family XPWild (p :: Pass) where
   XPWild 'Parsing = ()
   XPWild 'Renaming = XId 'Renaming
   XPWild 'TypeCheck = XId 'TypeCheck
+
+-- | Tag of @PREVStar@: after type checking, the EffectR instance hole, as in @InstHole@.
+type family XPREVStar (p :: Pass) where
+  XPREVStar 'Parsing = ()
+  XPREVStar 'Renaming = ()
+  XPREVStar 'TypeCheck = (XId 'TypeCheck, IORef (Maybe (LExp 'TypeCheck)))
 
 instance (AllPretty p) => Pretty (Loc (Pat p)) where
   pprPrec k = pprPrec k . unLoc
@@ -392,6 +400,9 @@ instance (AllPretty p) => Pretty (Pat p) where
   pprPrec k (PREV p) =
     parensIf (k > 0) $
       D.text "rev" D.<+> pprPrec 1 p
+  pprPrec k (PREVStar _ p) =
+    parensIf (k > 0) $
+      D.text "rev*" D.<+> pprPrec 1 p
   pprPrec _ (PWild _) = D.text "_"
   pprPrec _ (PInst p) = D.text "{{" <> pprPrec 0 p <> D.text "}}"
 

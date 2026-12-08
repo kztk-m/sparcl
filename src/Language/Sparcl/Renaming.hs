@@ -287,8 +287,7 @@ renameAlt :: DBLevel -> LocalNames -> (LPat 'Parsing, Clause 'Parsing)
              -> Renaming ((LPat 'Renaming, Clause 'Renaming), FreeVars)
 renameAlt level localnames (p, c) = do
   checkNoInstPat p
-  when (not (hasRev $ unLoc p) && hasWith c) $
-    throwError (location p, text "Unidirectional patterns cannot have `with'-clause")
+  checkWithClause (location p) [p] c
   renamePat level localnames S.empty p $ \p' level' localnames' bvP -> do
     (c', fv) <- renameClause level' localnames' c
     return ((p', c'), fv S.\\ bvP)
@@ -372,8 +371,7 @@ renameDefClauses level localnames loc n pcs = do
       throwError (loc, text "Function" <+> ppr n <+> text "has instance patterns {{...}} at different argument positions.")
 
     (pcs', fvs) <- fmap unzip $ forM pcs $ \(ps, c) -> do
-      when (all (not . hasRev . unLoc) ps && hasWith c) $
-        throwError (loc, text "Unidirectional patterns cannot have `with'-clause")
+      checkWithClause loc ps c
       renamePats level localnames S.empty ps $ \ps' level' localnames' fvP -> do
         (c', fvc) <- renameClause level' localnames' c
         return ((ps',c'), fvc S.\\ fvP)
@@ -409,15 +407,33 @@ checkNoInstPat (Loc loc pat) =
     PInst _   -> throwError (loc, text "An instance pattern {{...}} can only appear as an argument pattern of a function.")
     PCon _ ps -> mapM_ checkNoInstPat ps
     PREV p    -> checkNoInstPat p
+    PREVStar _ p -> checkNoInstPat p
     _         -> return ()
 
+
+-- | Checks where a `with'-clause is allowed.
+checkWithClause :: SrcSpan -> [LPat 'Parsing] -> Clause 'Parsing -> Renaming ()
+checkWithClause loc ps c = when (hasWith c) $ do
+  when (any (hasRevStar . unLoc) ps) $
+    throwError (loc, text "A clause with rev* patterns cannot have a `with'-clause.")
+  unless (any (hasRev . unLoc) ps) $
+    throwError (loc, text "Unidirectional patterns cannot have `with'-clause")
 
 hasRev :: Pat p -> Bool
 hasRev (PVar _)    = False
 hasRev (PREV _)    = True
+hasRev (PREVStar _ p) = hasRev (unLoc p)
 hasRev (PCon _ ps) = any (hasRev . unLoc) ps
 hasRev (PWild _)   = False
 hasRev (PInst p)   = hasRev (unLoc p)
+
+hasRevStar :: Pat p -> Bool
+hasRevStar (PVar _)       = False
+hasRevStar (PREV p)       = hasRevStar (unLoc p)
+hasRevStar (PREVStar _ _) = True
+hasRevStar (PCon _ ps)    = any (hasRevStar . unLoc) ps
+hasRevStar (PWild _)      = False
+hasRevStar (PInst p)      = hasRevStar (unLoc p)
 
 hasWith :: Clause p -> Bool
 hasWith (Clause _ _ (Just _)) = True
@@ -753,6 +769,8 @@ renamePat1 level localnames boundVars (Loc loc pat) cont =
     --     k (PBang <$> p') queue level' localnames' boundVars'
     go (PREV p) k =
       k (PREV <$> fillLater) [p] level localnames boundVars
+    go (PREVStar () p) k =
+      k (PREVStar () <$> fillLater) [p] level localnames boundVars
     go (PInst p) k =
       renamePat1 level localnames boundVars p $ \p' queue level' localnames' boundVars' ->
         k (PInst <$> p') queue level' localnames' boundVars'

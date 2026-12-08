@@ -41,11 +41,21 @@ op = (Bare <$> opRaw) <?> "operator"
 
 opRaw :: Monad m => P m NameBase
 opRaw =
-  P.try (do x <- P.some (P.oneOf "=+*-/^<>$|&?:#@!%.")
+  P.try (do x <- P.some (P.oneOf opChars)
             when (x `elem` specialOp) $
               P.unexpected $ P.Label $ NonEmpty.fromList $ "reserved op " ++ show x
             return $ User x)
   <?> "operator"
+
+opChars :: [Char]
+opChars = "=+*-/^<>$|&?:#@!%."
+
+-- | The token @rev*@.
+revStar :: Monad m => P m ()
+revStar = P.try $ do
+  void $ P.string "rev*"
+  P.notFollowedBy (P.oneOf opChars)
+  sp
 
 specialOp :: [String]
 specialOp = ["|", "->", "=>", "<-", "\\","--", "@", "#", ":", ";"]

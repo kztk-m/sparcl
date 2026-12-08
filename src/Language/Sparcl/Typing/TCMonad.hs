@@ -88,6 +88,9 @@ data ErrorDetail
   | NotAFunctionKind !Ty !Kind
   | UnknownTypeName !Name
   | BadConResult !Name !Name !Ty -- constructor, data type, written result type
+  | -- rev* patterns
+    RevStarNoEffectR -- the class Base.EffectR is not loaded
+  | RevStarNotAlone -- a clause with rev* shares its non-rev part with others
   | Other !D.Doc
 
 instance Pretty TypeError where
@@ -287,6 +290,13 @@ instance Pretty TypeError where
             D.hsep [ppr n, D.text "is not a method of the class of instance", ppr inst <> D.text "."]
           go (MissingMethod inst m) =
             D.hsep [D.text "Instance", ppr inst, D.text "does not define method", ppr m, D.text "(which has no default)."]
+          go RevStarNoEffectR =
+            D.text "A rev* pattern needs the class" <+> ppr nameClassEffectR <> D.text ", which is not loaded."
+          go RevStarNotAlone =
+            D.vcat
+              [ D.text "A clause with rev* patterns must be the only clause with its non-rev part,"
+              , D.text "since choosing among such clauses would need a reversible branch."
+              ]
           go (Other d) = d
 
       pprContexts [] = D.empty
@@ -533,6 +543,8 @@ data TypingContext
   -- Counter for names `Generated i TypeChecking`.
   , tcInstGoals :: !(IORef [InstGoal])
   -- Instance goals not solved yet.
+  , tcRevStarHole :: !(Maybe (S.XPREVStar 'TypeCheck))
+  -- The EffectR hole of the rev* patterns being checked.
   }
 
 -- | An instance goal.
@@ -617,6 +629,7 @@ initTypingContext = do
       , tcLocalInsts = []
       , tcRefGenCount = rgen
       , tcInstGoals = rgoals
+      , tcRevStarHole = Nothing
       }
 
 -- This function must be called before each session of type checking.

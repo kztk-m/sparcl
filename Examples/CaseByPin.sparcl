@@ -13,11 +13,6 @@ def (.) f g x = f (g x)
 def ($) = \f x -> f x 
 fixity $ 0 right 
 
-def invert h = 
-    case unlift h of 
-      (f, g) -> lift g f 
-    end  
-
 def const eq c = lift (\_ -> c) (\c' -> case eq c c' of True -> () end) (rev ())
 
 sig eqBool : Bool -o Bool -o Bool 
@@ -33,7 +28,7 @@ sig annotate : (a -> Bool) -> rev a -o rev (a, Bool)
 def annotate p x = pin x (constBool . p)
 
 sig assert : (a -> Bool) -> rev (a, Bool) -o rev a 
-def assert p = invert (annotate p)
+def assert p = invertE (annotate p)
 
 sig revif : (a -> Bool) -> (b -> Bool) -> &(rev a -o rev b, rev a -o rev b) -o rev a -o rev b 
 def revif p q tf x = 
@@ -56,10 +51,10 @@ def revfoldr cn p1 p2 ls state revs =
     let rev (ls, b) <- annotate null ls in 
     let rev (b , y) <- pin b $ \b -> case b of 
         | True  -> 
-            let rev () <- invert (\(rev ()) -> rev Nil) ls in 
+            let rev () <- invertE (\(rev ()) -> rev Nil) ls in
             &0_2 cn state revs 
         | False -> 
-            let rev (x , y) <- invert (\(rev (a , b)) -> rev Cons a b) ls in 
+            let rev (x , y) <- invertE (\(rev (a , b)) -> rev Cons a b) ls in
             &1_2 cn x (revfoldr cn p1 p2 y) state revs 
         end in 
     assert (\y -> case p1 state y of 
@@ -79,10 +74,10 @@ def caseList ls cn p1 p2 =
     let rev (ls, b) <- annotate null ls in 
     let rev (b , y) <- pin b $ \b -> case b of 
         | True  -> 
-            let rev () <- invert (\(rev ()) -> rev Nil) ls in 
+            let rev () <- invertE (\(rev ()) -> rev Nil) ls in
             &0_2 cn 
         | False -> 
-            let rev (x , y) <- invert (\(rev (a , b)) -> rev Cons a b) ls in 
+            let rev (x , y) <- invertE (\(rev (a , b)) -> rev Cons a b) ls in
             &1_2 cn x y
         end in 
     assert (\y -> case p1 y of 

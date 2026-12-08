@@ -90,6 +90,7 @@ library
     Language.Sparcl.Surface.Parser.Helper
     Language.Sparcl.Surface.Parser.Id
     Language.Sparcl.Surface.Parsing
+    Language.Sparcl.Surface.PatSeparation
     Language.Sparcl.Surface.Syntax
     Language.Sparcl.Typing.Instance
     Language.Sparcl.Typing.TCMonad

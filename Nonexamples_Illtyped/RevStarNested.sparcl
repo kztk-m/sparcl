@@ -1,0 +1,5 @@
+-- It is intentional that this program causes a type error.
+-- A rev* pattern cannot be nested in a rev pattern.
+
+sig f : rev (rev a) -o rev a
+def f (rev (rev* x)) = x

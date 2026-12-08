@@ -45,3 +45,35 @@ external sig ltChar : Char -o Char -o Bool
 external sig eqRational : Rational -o Rational -o Bool
 external sig leRational : Rational -o Rational -o Bool
 external sig ltRational : Rational -o Rational -o Bool
+
+-- Effects over rev.
+
+class EffectR m where
+  sig pureR : rev a -o m a
+  sig bindR : m a -o (rev a -o m b) -o m b
+  sig unpairE : rev (a, b) -o (rev a -o rev b -o m c) -o m c
+  sig ununitE : rev () -o m r -o m r
+end
+
+class InvertibleEffectR m extends EffectR m where
+  sig invertE : (rev a -o m b) -> rev b -o m a
+end
+
+class PinnableEffectR m extends EffectR m where
+  sig pinE : rev a -o (a -> m b) -o m (a, b)
+end
+
+instance EffectR rev where
+  def pureR x = x
+  def bindR x k = k x
+  def unpairE p k = case p of rev (a, b) -> k a b end
+  def ununitE u m = case u of rev () -> m end
+end
+
+instance InvertibleEffectR rev where
+  def invertE f = let (x, y) <- unlift f in lift y x
+end
+
+instance PinnableEffectR rev where
+  def pinE = pin
+end

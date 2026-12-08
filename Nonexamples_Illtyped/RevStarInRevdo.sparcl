@@ -1,0 +1,5 @@
+-- It is intentional that this program causes a type error.
+-- A rev* pattern cannot be bound by revdo.
+
+sig h : rev a -o rev a
+def h x = revdo rev* y <- x; in y
