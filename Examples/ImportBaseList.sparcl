@@ -1,0 +1,6 @@
+-- An explicit import of Base replaces the implicit one.
+
+import Base (Int, Bool, eqInt)
+
+sig t : Bool
+def t = eqInt 1 2

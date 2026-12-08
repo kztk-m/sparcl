@@ -1,0 +1,6 @@
+-- It is intentional that this program causes an error.
+-- The processor has no implementation of an external value of a user module.
+
+external sig foo : Int -o Int
+
+def bar = foo 1

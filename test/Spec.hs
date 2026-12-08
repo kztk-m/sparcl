@@ -42,14 +42,18 @@ staticError = const True
 runtimeError :: Selector RunTimeException
 runtimeError = const True
 
+-- | The standard modules; the tests run from the repository root.
+stdlibDir :: FilePath
+stdlibDir = "./sparcl_stdlib"
+
 load :: TypingContext -> FilePath -> IO ()
 load tc fp = do
-  _ <- evaluate =<< runLoader ["."] 0 tc (readModule fp (\_ _ -> pure []))
+  _ <- evaluate =<< runLoader stdlibDir ["."] 0 tc (readModule fp (\_ _ -> pure []))
   pure ()
 
 loadEval :: TypingContext -> FilePath -> IO (M.Map Name Value)
 loadEval tc fp = do
-  res <- evaluate =<< runLoader ["."] 0 tc (readModule fp (\env bind -> pure $ M.toList $ runEval (evalUBind env bind)))
+  res <- evaluate =<< runLoader stdlibDir ["."] 0 tc (readModule fp (\env bind -> pure $ M.toList $ runEval (evalUBind env bind)))
   pure $ mcValueTable (miModuleContext res)
 
 checkSame :: (Ord a, Show a) => M.Map a Value -> a -> a -> Expectation
@@ -101,30 +105,34 @@ nameMaybe = nameInBase (User "Maybe")
 tyArrKi :: Kind
 tyArrKi = arrKi typeKi typeKi
 
-testKinds :: TypeTable
-testKinds =
-  M.union (mcTypeTable (miModuleContext baseModuleInfo)) $
+-- | The typing context and the kinds used by the unit tests.
+data TestEnv = TestEnv {teTC :: TypingContext, teKinds :: TypeTable}
+
+-- | Adds the kinds of a few type constructors to those of Base.
+testKinds :: TypeTable -> TypeTable
+testKinds base =
+  M.union base $
     M.fromList
       [ (nameEither, arrKi typeKi tyArrKi)
       , (nameMaybe, tyArrKi)
       , (nameC, typeKi)
       ]
 
-runTCFresh :: TypingContext -> TC a -> IO a
-runTCFresh tc = execTCWith tc M.empty testKinds M.empty M.empty M.empty
+runTCFresh :: TestEnv -> TC a -> IO a
+runTCFresh env = execTCWith (teTC env) M.empty (teKinds env) M.empty M.empty M.empty
 
-unificationSpec :: TypingContext -> Spec
-unificationSpec tc = describe "binary type applications (unit tests)" $ do
+unificationSpec :: TestEnv -> Spec
+unificationSpec env =describe "binary type applications (unit tests)" $ do
   it "builds TyCon c [a, b] as TyApp (TyApp (TyConst c) a) b, and matches it back" $ do
     TyCon nameEither [boolT, intT] `shouldBe` TyApp (TyApp (TyConst nameEither) boolT) intT
     splitTyCon (TyApp (TyApp (TyConst nameEither) boolT) intT) `shouldBe` Just (nameEither, [boolT, intT])
 
   it "does not decompose an instance-argument function type: ?f ?b ~ ({{C}} -> Bool) fails" $
-    runTCFresh tc (do f <- newMetaTyWithKind tyArrKi; b <- newMetaTy; unify (TyApp f b) (TyInstFun (TyCon nameC []) boolT))
+    runTCFresh env (do f <- newMetaTyWithKind tyArrKi; b <- newMetaTy; unify (TyApp f b) (TyInstFun (TyCon nameC []) boolT))
       `shouldThrow` staticError
 
   it "fails the occurs check for ?f ?a ~ ?f ?b ?c" $
-    runTCFresh tc
+    runTCFresh env
       ( do
           f <- newMetaTyWithKind tyArrKi
           [a, b, c] <- mapM (const newMetaTy) [1 :: Int .. 3]
@@ -134,33 +142,33 @@ unificationSpec tc = describe "binary type applications (unit tests)" $ do
 
   describe "unifyPure (instance search)" $ do
     it "unifies ?f ?a with Either Bool Int" $ do
-      (f, a) <- runTCFresh tc ((,) <$> newMetaTyWithKind tyArrKi <*> newMetaTy)
-      let res = unifyPure testKinds [] True (TyApp f a) (TyCon nameEither [boolT, intT])
+      (f, a) <- runTCFresh env ((,) <$> newMetaTyWithKind tyArrKi <*> newMetaTy)
+      let res = unifyPure (teKinds env) [] True (TyApp f a) (TyCon nameEither [boolT, intT])
       fmap (map (\(v, t) -> (isMetaOf f v, isMetaOf a v, t))) res
         `shouldBe` Just [(False, True, intT), (True, False, TyCon nameEither [boolT])]
 
     it "does not decompose a function type" $ do
-      (f, b) <- runTCFresh tc ((,) <$> newMetaTyWithKind tyArrKi <*> newMetaTy)
-      fmap length (unifyPure testKinds [] True (TyApp f b) (intT *-> boolT)) `shouldBe` Nothing
+      (f, b) <- runTCFresh env ((,) <$> newMetaTyWithKind tyArrKi <*> newMetaTy)
+      fmap length (unifyPure (teKinds env) [] True (TyApp f b) (intT *-> boolT)) `shouldBe` Nothing
 
     it "fails the occurs check for ?f ?a ~ ?f ?b ?c" $ do
-      f <- runTCFresh tc (newMetaTyWithKind tyArrKi)
-      [a, b, c] <- runTCFresh tc (mapM (const newMetaTy) [1 :: Int .. 3])
-      fmap length (unifyPure testKinds [] True (TyApp f a) (TyApp (TyApp f b) c)) `shouldBe` Nothing
+      f <- runTCFresh env (newMetaTyWithKind tyArrKi)
+      [a, b, c] <- runTCFresh env (mapM (const newMetaTy) [1 :: Int .. 3])
+      fmap length (unifyPure (teKinds env) [] True (TyApp f a) (TyApp (TyApp f b) c)) `shouldBe` Nothing
 
     it "binds only to an expression of the same kind" $ do
-      f <- runTCFresh tc (newMetaTyWithKind (arrKi tyArrKi typeKi))
-      a <- runTCFresh tc (newMetaTyWithKind tyArrKi)
-      fmap length (unifyPure testKinds [] True (TyApp f a) (TyCon nameMaybe [intT])) `shouldBe` Nothing
+      f <- runTCFresh env (newMetaTyWithKind (arrKi tyArrKi typeKi))
+      a <- runTCFresh env (newMetaTyWithKind tyArrKi)
+      fmap length (unifyPure (teKinds env) [] True (TyApp f a) (TyCon nameMaybe [intT])) `shouldBe` Nothing
   where
     isMetaOf (TyMetaV m) (VM m') = m == m'
     isMetaOf _ _ = False
 
 -- * Unit tests of kinds
 
-kindSpec :: TypingContext -> Spec
-kindSpec tc = describe "kinds (unit tests)" $ do
-  let tbl = mcTypeTable (miModuleContext baseModuleInfo)
+kindSpec :: TestEnv -> Spec
+kindSpec env = describe "kinds (unit tests)" $ do
+  let tbl = teKinds env
       nameMany = nameInBase (User "Many")
       tyArr = arrKi typeKi typeKi
   it "gives the kinds of built-in type constructors" $ do
@@ -175,7 +183,7 @@ kindSpec tc = describe "kinds (unit tests)" $ do
   it "takes the kinds of variables and metas from themselves" $ do
     let f = BoundTv (mkName "f") tyArr
     kindOf tbl (TyApp (TyVar f) intT) `shouldBe` typeKi
-    m <- runTCFresh tc (newMetaTyWithKind tyArr)
+    m <- runTCFresh env (newMetaTyWithKind tyArr)
     kindOf tbl m `shouldBe` tyArr
     kindOf tbl (TyApp m boolT) `shouldBe` typeKi
   it "gives Type to function types and Multiplicity to multiplicities" $ do
@@ -188,24 +196,24 @@ kindSpec tc = describe "kinds (unit tests)" $ do
 
 -- * Unit tests of kinds in instantiation and generalization
 
-kindCheckSpec :: TypingContext -> Spec
-kindCheckSpec tc = describe "kinds in instantiation and generalization (unit tests)" $ do
+kindCheckSpec :: TestEnv -> Spec
+kindCheckSpec env =describe "kinds in instantiation and generalization (unit tests)" $ do
   let binderKinds (TyForAll vs _) = map tyVarKind vs
       binderKinds _ = []
 
   it "instantiates a binder with a meta of its kind" $ do
     let p = BoundTv (mkName "p") multKi
-    TyQual _ t <- runTCFresh tc $ instantiateQ (TyForAll [p] (TyQual [] (TyVar p)))
+    TyQual _ t <- runTCFresh env $ instantiateQ (TyForAll [p] (TyQual [] (TyVar p)))
     case t of
       TyMetaV m -> metaKind m `shouldBe` multKi
       _ -> expectationFailure "not a meta"
 
   it "generalizes a meta to a binder of its kind, defaulting kind metas to Type" $ do
-    t <- runTCFresh tc $ do
+    t <- runTCFresh env $ do
       m <- newMetaTyVar multKi
       quantify [m] (TyQual [] (TyMetaV m))
     binderKinds t `shouldBe` [multKi]
-    t' <- runTCFresh tc $ do
+    t' <- runTCFresh env $ do
       k <- newMetaKind
       m <- newMetaTyVar k
       quantify [m] (TyQual [] (TyMetaV m))
@@ -222,9 +230,11 @@ main = hspec $ do
     forM_ (sort nfiles) $ \fp -> it ("should not accept file " ++ fp) $ do
       load tc fp `shouldThrow` staticError
 
-  unificationSpec tc
-  kindSpec tc
-  kindCheckSpec tc
+  base <- runIO $ runLoader stdlibDir ["."] 0 tc (loadModule baseModule (\_ _ -> pure []))
+  let env = TestEnv tc (testKinds (mcTypeTable (miModuleContext base)))
+  unificationSpec env
+  kindSpec env
+  kindCheckSpec env
 
   describe "evaluator" $ do
     forM_ ["./TestCases/RuntimeError1.sparcl", "./TestCases/RuntimeError2.sparcl"] $ \fp ->

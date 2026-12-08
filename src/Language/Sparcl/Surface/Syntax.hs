@@ -34,6 +34,7 @@ module Language.Sparcl.Surface.Syntax (
   Decl (..),
   CDecl (..),
   TopDecl (..),
+  Linkage (..),
   Module (..),
   Export,
   Import (..),
@@ -486,16 +487,20 @@ type family XHDecls p where
   XHDecls 'Renaming = ()
   XHDecls 'TypeCheck = ()
 
+-- | Whether a declaration is implemented by the processor (@external@).
+data Linkage = Ordinary | External
+  deriving (Eq, Show)
+
 data TopDecl p
   = DDecl !(Decl p)
-  | DData !(XTId p) ![TyBinder p] ![Loc (CDecl p)] -- data type declaration
+  | DData !Linkage !(XTId p) ![TyBinder p] ![Loc (CDecl p)] -- data type declaration
   | DType !(XTId p) ![TyBinder p] !(LTy p)
   | DClass !(XTId p) ![TyBinder p] ![LTy p] !(Decls p (LDecl p)) -- class C a1 ... an extends S1, ..., Sm where ... end
   | DInst !(Maybe (XId p)) !(LTy p) !(Decls p (LDecl p)) -- instance [x :] {{S1}} -> ... -> C t1 ... tn where ... end
 
 data Decl p
   = DDef !(XId p) ![([LPat p], Clause p)]
-  | DSig !(XId p) !(LTy p)
+  | DSig !Linkage !(XId p) !(LTy p) -- External only at the top level
   | DFixity !(XId p) !Prec !Assoc -- TODO: will be replaced with "DDefOp"
 
 -- \| DMutual [LDecl]
@@ -511,7 +516,9 @@ instance (AllPretty p) => Pretty (Loc (TopDecl p)) where
     D.vsep (map ppr ds)
 
 instance (AllPretty p) => Pretty (TopDecl p) where
-  ppr (DData t targs constrs) =
+  ppr (DData External t targs _) =
+    D.hsep ([D.text "external", D.text "data", ppr t] ++ map ppr targs)
+  ppr (DData Ordinary t targs constrs) =
     D.hsep ([D.text "data", ppr t] ++ map ppr targs)
       D.<> D.nest 2 (D.line D.<> D.text "=" D.<+> D.group (pprCs constrs))
     where
@@ -565,8 +572,11 @@ instance (AllPretty p) => Pretty (Decl p) where
       pprPC (ps, c) =
         D.align $
           D.hsep (map (pprPrec 1) ps ++ [D.text "="]) D.<+> ppr c
-  ppr (DSig n t) =
-    D.text "sig" D.<+> pprVarName n D.<+> D.colon D.<+> ppr t
+  ppr (DSig lk n t) =
+    external lk (D.text "sig" D.<+> pprVarName n D.<+> D.colon D.<+> ppr t)
+    where
+      external Ordinary d = d
+      external External d = D.text "external" D.<+> d
   ppr (DFixity n k a) =
     D.text "fixity" D.<+> ppr n D.<+> ppr k D.<+> ppr a
 

@@ -1202,6 +1202,7 @@ inferTopDecls ::
   -> [Loc (Name, [S.TyBinder 'Renaming], LTy 'Renaming)]
   -> [Loc (Name, [S.TyBinder 'Renaming], [LTy 'Renaming], [Loc (Name, LTy 'Renaming)], [LDecl 'Renaming])] -- classes
   -> [Loc (Name, LTy 'Renaming, [LDecl 'Renaming])] -- instances
+  -> [Loc (Name, LTy 'Renaming)] -- external values
   -> TC
       ( Decls 'TypeCheck (LDecl 'TypeCheck)
       , [(Name, PolyTy)]
@@ -1214,7 +1215,7 @@ inferTopDecls ::
       , [TypedDefault] -- default methods of the classes declared in this module
       , [TypedInstance] -- instances declared in this module
       )
-inferTopDecls decls dataDecls typeDecls classDecls instDecls0 = do
+inferTopDecls decls dataDecls typeDecls classDecls instDecls0 externals = do
   -- kinds of the type-level declarations
   (declKinds, declsK) <-
     inferTyDeclKinds $
@@ -1283,8 +1284,13 @@ inferTopDecls decls dataDecls typeDecls classDecls instDecls0 = do
             instClasses = [c | (_, _, c) <- insts]
             instTable = M.fromListWith M.union [(c, M.singleton x ty) | (_, (x, ty), c) <- insts]
 
+        externalTys <- forM externals $ \(Loc l (x, lty)) -> atLoc l $ do
+          ty <- convertWrittenTy lty
+          checkClassTypesAt (location lty) ty
+          pure (x, ty)
+
         withClassesAndInstances M.empty instTable $
-          withVars (methodTys ++ instTys) $ do
+          withVars (methodTys ++ instTys ++ externalTys) $ do
             -- superclass instances
             superDicts <- forM (zip instDecls instTys) $ \(Loc l (x, _, _), (_, ty)) ->
               atLoc l $ whenChecking (CheckingSuperclasses x) $ checkSuperInstances ty
@@ -1323,6 +1329,7 @@ inferTopDecls decls dataDecls typeDecls classDecls instDecls0 = do
                   ++ declKinds
                   ++ methodTys
                   ++ instTys
+                  ++ externalTys
                   ++ [ (superProjName c i, superProjType c ci i)
                      | (c, ci) <- M.toList classTable
                      , i <- [0 .. length (ciSupers ci) - 1]
@@ -1564,7 +1571,7 @@ inferMutual isTopLevel decls = do
   let names = [n | Loc _ (DDef n _) <- decls]
   let defs = [(loc, n, pcs) | Loc loc (DDef n pcs) <- decls]
   sigMap <- fmap M.fromList $
-    forM [(n, t) | Loc _ (DSig n t) <- decls] $ \(n, t) -> do
+    forM [(n, t) | Loc _ (DSig _ n t) <- decls] $ \(n, t) -> do
       ty <- convertWrittenTy t
       checkClassTypesAt (location t) ty
       pure (n, ty)

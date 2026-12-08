@@ -1,0 +1,47 @@
+-- The standard module imported implicitly by every other module.
+-- Declarations marked external are implemented by the processor.
+
+module Base where
+
+external data Int
+external data Char
+external data Rational
+
+data Bool = False | True
+
+data Un a where
+  sig U : a # Omega -> Un a
+end
+
+data Many (p : Multiplicity) a where
+  sig MkMany : a # p -> Many p a
+end
+
+external sig (+) : Int -o Int -o Int
+external sig (-) : Int -o Int -o Int
+external sig (*) : Int -o Int -o Int
+external sig (%) : Int -o Int -o Rational
+
+external sig (+%) : Rational -o Rational -o Rational
+external sig (-%) : Rational -o Rational -o Rational
+external sig (*%) : Rational -o Rational -o Rational
+external sig (/%) : Rational -o Rational -o Rational
+
+fixity + 60 left
+fixity - 60 left
+fixity * 70 left
+fixity % 70 left
+fixity +% 60 left
+fixity -% 60 left
+fixity *% 70 left
+fixity /% 70 left
+
+external sig eqInt : Int -o Int -o Bool
+external sig leInt : Int -o Int -o Bool
+external sig ltInt : Int -o Int -o Bool
+external sig eqChar : Char -o Char -o Bool
+external sig leChar : Char -o Char -o Bool
+external sig ltChar : Char -o Char -o Bool
+external sig eqRational : Rational -o Rational -o Bool
+external sig leRational : Rational -o Rational -o Bool
+external sig ltRational : Rational -o Rational -o Bool

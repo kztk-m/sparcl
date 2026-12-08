@@ -51,7 +51,8 @@ import Language.Sparcl.Value
 
 data Conf
   = Conf
-  { confSearchPath :: ![FilePath]
+  { confStdlibDir :: !FilePath
+  , confSearchPath :: ![FilePath]
   , confLoadPath :: !FilePath
   , confCurrentDir :: !FilePath
   , confVerbosity :: !Int
@@ -148,7 +149,8 @@ initConf = do
 
   return $
     Conf
-      { confSearchPath = ["."]
+      { confStdlibDir = "."
+      , confSearchPath = ["."]
       , confLoadPath = ".sparcl"
       , confCurrentDir = "."
       , confVerbosity = 0
@@ -228,12 +230,13 @@ replCompletion cref (curr0, rest0) =
         isLoadPrefix [_] = False
         isLoadPrefix str = str `isPrefixOf` ":load"
 
-startREPL :: VerbosityLevel -> Maybe [FilePath] -> Maybe FilePath -> IO ()
-startREPL vl searchPath inputFile = do
+-- | Starts the REPL.
+startREPL :: VerbosityLevel -> FilePath -> Maybe [FilePath] -> Maybe FilePath -> IO ()
+startREPL vl stdlib searchPath inputFile = do
   conf <- initConf
   currentDir <- getCurrentDirectory
   let sp = fromMaybe [currentDir] searchPath
-  let conf' = conf{confVerbosity = vl, confSearchPath = sp, confCurrentDir = currentDir}
+  let conf' = conf{confVerbosity = vl, confStdlibDir = stdlib, confSearchPath = sp, confCurrentDir = currentDir}
   homedir <- getHomeDirectory
   let historyFilePath = homedir FP.</> ".sparcl_history"
   let setting =
@@ -338,7 +341,13 @@ resetModule = do
   --  modifyTables $ const initTables
   -- ref <- ask
   -- liftIO $ modifyIORef ref $ \conf -> conf { confTables = initTables }
-  local (\cf -> cf{confVerbosity = 0}) $ setModule baseModuleInfo
+  local (\cf -> cf{confVerbosity = 0}) $ do
+    res <- tryExec $ fromFreshLoader $ loadModule baseModule evalInterp
+    case res of
+      Just m -> setModule m
+      Nothing -> do
+        stdlib <- asks confStdlibDir
+        liftIO $ putStrLn $ "Failed to load the standard module Base from: " ++ stdlib
 
 reportTypeInfo :: ModuleInfo Value -> REPL ()
 reportTypeInfo m = do
@@ -354,16 +363,21 @@ fromFreshLoader :: Loader Value a -> REPL a
 fromFreshLoader m = do
   tc <- asks confTC
   dl <- asks confVerbosity
+  stdlib <- asks confStdlibDir
   sps <- asks confSearchPath
-  liftIO $ runLoader sps dl tc m
+  liftIO $ runLoader stdlib sps dl tc m
 
 fromLoader :: Loader Value a -> REPL a
 fromLoader m = do
   tc <- asks confTC
   dl <- asks confVerbosity
+  stdlib <- asks confStdlibDir
   sps <- asks confSearchPath
   mc <- asks confModuleContext >>= \ref -> liftIO $ readIORef ref
-  liftIO $ runLoaderWith sps dl tc mc m
+  liftIO $ runLoaderWith stdlib sps dl tc primitiveValues mc m
+
+evalInterp :: M.Map Name Value -> Bind Name -> IO [(Name, Value)]
+evalInterp env bind = pure $ M.toList $ runEval (evalUBind env bind)
 
 procLoad :: String -> REPL ()
 procLoad fp = do
@@ -374,7 +388,7 @@ procLoad fp = do
   localLastLoad fp $ do
     res <-
       checkError
-        (fmap Just $ fromFreshLoader $ readModule fp' (\env bind -> pure $ M.toList $ runEval (evalUBind env bind)))
+        (fmap Just $ fromFreshLoader $ readModule fp' evalInterp)
         (return Nothing)
     case res of
       Nothing -> do

@@ -9,7 +9,8 @@ module Language.Sparcl.Module (
   runLoader,
   runLoaderWith,
   readModule,
-  baseModuleInfo,
+  loadModule,
+  primitiveValues,
   typeOfExpressionStr,
   valueOfExpressionStr,
 ) where
@@ -20,10 +21,10 @@ import qualified Data.Set as S
 import Data.Function (on)
 import Data.Ratio ((%))
 
-import System.Directory as Dir (doesFileExist)
+import System.Directory as Dir (canonicalizePath, doesFileExist)
 import qualified System.FilePath as FP ((<.>), (</>))
 
-import Control.Monad (forM, when)
+import Control.Monad (filterM, forM, forM_, unless, when)
 import Control.Monad.IO.Class
 
 import Language.Sparcl.Pretty hiding ((<$>))
@@ -31,9 +32,7 @@ import Language.Sparcl.Pretty hiding ((<$>))
 import Language.Sparcl.Core.Syntax
 import Language.Sparcl.Desugar
 import Language.Sparcl.Exception
-import Language.Sparcl.Multiplicity
 import Language.Sparcl.Renaming
-import Language.Sparcl.Surface.Syntax (Assoc (..), Prec (..))
 import qualified Language.Sparcl.Surface.Syntax as Surf
 import Language.Sparcl.Typing.TCMonad
 import Language.Sparcl.Typing.Type
@@ -87,11 +86,13 @@ instance Monoid (ModuleContext v) where
 type ModuleTable v = M.Map ModuleName (ModuleInfo v)
 
 data LoadContext v = LoadContext
-  { lcSearchPath :: ![FilePath]
+  { lcStdlibDir :: !FilePath -- directory of the standard modules
+  , lcSearchPath :: ![FilePath]
   , lcDebugLevel :: !Int
   , lcTC :: !TypingContext
   , lcModuleContext :: !(ModuleContext v)
   , lcModuleTable :: !(IORef (ModuleTable v))
+  , lcPrimitives :: !(M.Map Name v) -- implementations of external values
   }
 
 -- type M v m a = (MonadModule v m) => St.StateT (ModuleTable v) m a
@@ -110,45 +111,38 @@ updateModuleTable upd = do
 instance MonadDebug (Loader v) where
   askDebugLevel = asks lcDebugLevel
 
-runLoader :: [FilePath] -> Int -> TypingContext -> Loader Value a -> IO a
-runLoader sp dl tc = runLoaderWith sp dl tc (miModuleContext baseModuleInfo)
+-- | Runs a loader, starting from no module.
+runLoader :: FilePath -> [FilePath] -> Int -> TypingContext -> Loader Value a -> IO a
+runLoader stdlib sp dl tc = runLoaderWith stdlib sp dl tc primitiveValues mempty
 
-runLoaderWith :: [FilePath] -> Int -> TypingContext -> ModuleContext v -> Loader v a -> IO a
-runLoaderWith sp dl tc mc (Loader m) = do
+runLoaderWith :: FilePath -> [FilePath] -> Int -> TypingContext -> M.Map Name v -> ModuleContext v -> Loader v a -> IO a
+runLoaderWith stdlib sp dl tc prims mc (Loader m) = do
   r <- newIORef M.empty
-  runReaderT m (LoadContext{lcSearchPath = sp, lcDebugLevel = dl, lcTC = tc, lcModuleContext = mc, lcModuleTable = r})
+  runReaderT m (LoadContext{lcStdlibDir = stdlib, lcSearchPath = sp, lcDebugLevel = dl, lcTC = tc, lcModuleContext = mc, lcModuleTable = r, lcPrimitives = prims})
 
-baseModuleInfo :: ModuleInfo Value
-baseModuleInfo =
-  ModuleInfo
-    { miModuleName = baseModule
-    , miModuleContext =
-        ModuleContext
-          { mcNameTable =
-              M.fromListWith S.union $
-                [(Bare n, S.fromList [(mn, n)]) | Original mn n _ <- names]
-                  ++ [(Qual mn n, S.fromList [(mn, n)]) | Original mn n _ <- names]
-          , mcOpTable = opTable
-          , mcConTable = conTable
-          , mcTypeTable = typeTable
-          , mcSynTable = synTable
-          , mcValueTable = valueTable
-          , mcClassTable = M.empty
-          , mcInstTable = M.empty
-          }
-    }
+-- | Implementations of the external values of the standard modules.
+primitiveValues :: M.Map Name Value
+primitiveValues =
+  M.fromList
+    [ base "+" |-> intOp (+)
+    , base "-" |-> intOp (-)
+    , base "*" |-> intOp (*)
+    , base "%" |-> (VFun $ \(VLit (LitInt n)) -> return $ VFun $ \(VLit (LitInt m)) -> return $ VLit (LitRational (fromIntegral n % fromIntegral m)))
+    , base "+%" |-> ratOp (+)
+    , base "-%" |-> ratOp (-)
+    , base "*%" |-> ratOp (*)
+    , base "/%" |-> ratOp (/)
+    , base "eqInt" |-> (VFun $ \n -> return $ VFun $ \m -> return $ fromBool $ ((==) `on` unInt) n m)
+    , base "leInt" |-> (VFun $ \n -> return $ VFun $ \m -> return $ fromBool $ ((<=) `on` unInt) n m)
+    , base "ltInt" |-> (VFun $ \n -> return $ VFun $ \m -> return $ fromBool $ ((<) `on` unInt) n m)
+    , base "eqChar" |-> (VFun $ \c -> return $ VFun $ \d -> return $ fromBool $ ((==) `on` unChar) c d)
+    , base "leChar" |-> (VFun $ \c -> return $ VFun $ \d -> return $ fromBool $ ((<=) `on` unChar) c d)
+    , base "ltChar" |-> (VFun $ \c -> return $ VFun $ \d -> return $ fromBool $ ((<) `on` unChar) c d)
+    , base "eqRational" |-> (VFun $ \n -> return $ VFun $ \m -> return $ fromBool $ ((==) `on` unRat) n m)
+    , base "leRational" |-> (VFun $ \n -> return $ VFun $ \m -> return $ fromBool $ ((<=) `on` unRat) n m)
+    , base "ltRational" |-> (VFun $ \n -> return $ VFun $ \m -> return $ fromBool $ ((<) `on` unRat) n m)
+    ]
   where
-    eqInt = base "eqInt"
-    leInt = base "leInt"
-    ltInt = base "ltInt"
-    eqChar = base "eqChar"
-    leChar = base "leChar"
-    ltChar = base "ltChar"
-
-    eqRational = base "eqRational"
-    leRational = base "leRational"
-    ltRational = base "ltRational"
-
     unInt (VLit (LitInt n)) = n
     unInt _ = cannotHappen $ text "Not an integer"
     unChar (VLit (LitChar n)) = n
@@ -156,97 +150,19 @@ baseModuleInfo =
     unRat (VLit (LitRational n)) = n
     unRat _ = cannotHappen $ text "Not a rational"
 
-    conTable =
-      M.fromList
-        [ conTrue |-> ConTy [] [] [] [] boolTy
-        , conFalse |-> ConTy [] [] [] [] boolTy
-        , base "U"
-            |-> let a = BoundTv (Local $ User "a") typeKi
-                in  ConTy [a] [] [] [(TyVar a, omega)] (TyCon (base "Un") [TyVar a])
-        , base "MkMany"
-            |-> let p = BoundTv (Local $ User "p") multKi
-                    a = BoundTv (Local $ User "a") typeKi
-                in  ConTy [p, a] [] [] [(TyVar a, TyVar p)] (TyCon (base "Many") [TyVar p, TyVar a])
-        ]
-
-    typeTable =
-      M.fromList
-        [ base "+" |-> intTy -@ (intTy -@ intTy)
-        , base "-" |-> intTy -@ (intTy -@ intTy)
-        , base "*" |-> intTy -@ (intTy -@ intTy)
-        , base "%" |-> intTy -@ (intTy -@ rationalTy)
-        , -- operators on rationals
-          base "+%" |-> rationalTy -@ (rationalTy -@ rationalTy)
-        , base "-%" |-> rationalTy -@ (rationalTy -@ rationalTy)
-        , base "*%" |-> rationalTy -@ (rationalTy -@ rationalTy)
-        , base "/%" |-> rationalTy -@ (rationalTy -@ rationalTy)
-        , -- In future, we should use type classes.
-          eqInt |-> intTy -@ intTy -@ boolTy
-        , leInt |-> intTy -@ intTy -@ boolTy
-        , ltInt |-> intTy -@ intTy -@ boolTy
-        , eqChar |-> charTy -@ charTy -@ boolTy
-        , leChar |-> charTy -@ charTy -@ boolTy
-        , ltChar |-> charTy -@ charTy -@ boolTy
-        , eqRational |-> rationalTy -@ rationalTy -@ boolTy
-        , leRational |-> rationalTy -@ rationalTy -@ boolTy
-        , ltRational |-> rationalTy -@ rationalTy -@ boolTy
-        , nameTyInt |-> typeKi
-        , nameTyBool |-> typeKi
-        , nameTyChar |-> typeKi
-        , nameTyRational |-> typeKi
-        , base "Un" |-> typeKi `arrKi` typeKi
-        , base "Many" |-> multKi `arrKi` (typeKi `arrKi` typeKi)
-        , nameTyRev |-> typeKi `arrKi` typeKi
-        ]
-
-    synTable = M.empty
-
-    opTable =
-      M.fromList
-        [ base "+" |-> (Prec 60, L)
-        , base "-" |-> (Prec 60, L)
-        , base "*" |-> (Prec 70, L)
-        , base "%" |-> (Prec 70, L)
-        , base "+%" |-> (Prec 60, L)
-        , base "-%" |-> (Prec 60, L)
-        , base "*%" |-> (Prec 70, L)
-        , base "/%" |-> (Prec 70, L)
-        ]
-
-    valueTable =
-      M.fromList
-        [ base "+" |-> intOp (+)
-        , base "-" |-> intOp (-)
-        , base "*" |-> intOp (*)
-        , base "%" |-> (VFun $ \(VLit (LitInt n)) -> return $ VFun $ \(VLit (LitInt m)) -> return $ VLit (LitRational (fromIntegral n % fromIntegral m)))
-        , base "+%" |-> ratOp (+)
-        , base "-%" |-> ratOp (-)
-        , base "*%" |-> ratOp (*)
-        , base "/%" |-> ratOp (/)
-        , eqInt |-> (VFun $ \n -> return $ VFun $ \m -> return $ fromBool $ ((==) `on` unInt) n m)
-        , leInt |-> (VFun $ \n -> return $ VFun $ \m -> return $ fromBool $ ((<=) `on` unInt) n m)
-        , ltInt |-> (VFun $ \n -> return $ VFun $ \m -> return $ fromBool $ ((<) `on` unInt) n m)
-        , eqChar |-> (VFun $ \c -> return $ VFun $ \d -> return $ fromBool $ ((==) `on` unChar) c d)
-        , leChar |-> (VFun $ \c -> return $ VFun $ \d -> return $ fromBool $ ((<=) `on` unChar) c d)
-        , ltChar |-> (VFun $ \c -> return $ VFun $ \d -> return $ fromBool $ ((<) `on` unChar) c d)
-        , eqRational |-> (VFun $ \n -> return $ VFun $ \m -> return $ fromBool $ ((==) `on` unRat) n m)
-        , leRational |-> (VFun $ \n -> return $ VFun $ \m -> return $ fromBool $ ((<=) `on` unRat) n m)
-        , ltRational |-> (VFun $ \n -> return $ VFun $ \m -> return $ fromBool $ ((<) `on` unRat) n m)
-        ]
-
-    names = M.keys typeTable ++ M.keys conTable
-
     fromBool True = VCon conTrue []
     fromBool False = VCon conFalse []
 
     intOp f = VFun $ \(VLit (LitInt n)) -> return $ VFun $ \(VLit (LitInt m)) -> return (VLit (LitInt (f n m)))
     ratOp f = VFun $ \(VLit (LitRational n)) -> return $ VFun $ \(VLit (LitRational m)) -> return (VLit (LitRational (f n m)))
 
-    rationalTy = TyCon (base "Rational") []
-    intTy = TyCon (base "Int") []
     base n = nameInBase (User n)
     a |-> b = (a, b)
     infix 0 |->
+
+-- | The external types of the standard modules.
+primitiveTypes :: S.Set Name
+primitiveTypes = S.fromList [nameTyInt, nameTyChar, nameTyRational]
 
 withImport :: ModuleInfo v -> Loader v r -> Loader v r
 withImport mo = local $ \lc ->
@@ -324,17 +240,30 @@ isImplicitValueName :: InstTable -> Name -> Bool
 isImplicitValueName insts n =
   isSuperProjName n || isDefaultName n || any (M.member n) (M.elems insts)
 
+-- | Finds the file of a module, in the standard library directory first.
 searchModule :: ModuleName -> Loader v FilePath
 searchModule mo = do
+  stdlib <- asks lcStdlibDir
   dirs <- asks lcSearchPath
   let file = moduleNameToFilePath mo
+  let stdFile = stdlib FP.</> file
   let searchFiles = [dir FP.</> file | dir <- dirs]
-  fs <- liftIO $ mapM Dir.doesFileExist searchFiles
-  case map fst $ filter snd $ zip searchFiles fs of
-    fp : _ -> return fp
-    [] -> do
-      vlevel <- askDebugLevel
-      staticError $ text "Cannot find module:" <+> ppr mo <> reportSearchFiles vlevel searchFiles
+  isStd <- liftIO $ Dir.doesFileExist stdFile
+  found <- liftIO $ filterM Dir.doesFileExist searchFiles
+  if isStd
+    then do
+      stdPath <- liftIO $ Dir.canonicalizePath stdFile
+      others <- liftIO $ filterM (fmap (/= stdPath) . Dir.canonicalizePath) found
+      case others of
+        [] -> return stdFile
+        fp : _ ->
+          staticError $
+            text "The standard module" <+> ppr mo <+> text "is also found on the search path:" <+> ppr fp
+    else case found of
+      fp : _ -> return fp
+      [] -> do
+        vlevel <- askDebugLevel
+        staticError $ text "Cannot find module:" <+> ppr mo <> reportSearchFiles vlevel (stdFile : searchFiles)
   where
     reportSearchFiles vlevel sf
       | vlevel < 2 = mempty
@@ -512,8 +441,10 @@ interpDecls mCurrentModuleName decls interp = do
   -- (decls', newDefinedNames, newOpTable, newDataTable, newSynTable) <-
   --        liftIO $ runDesugar mod definedNames opTable (desugarTopDecls decls)
 
-  (renamedDecls, tyDecls, synDecls, classDecls, instDecls, newNames, newOpTable) <-
+  (renamedDecls, tyDecls, synDecls, classDecls, instDecls, newNames, newOpTable, (extValues, extTypes)) <-
     liftIO $ either nameError return $ runRenaming nameTable opTable $ renameTopDecls currentModule decls
+
+  extValueEnv <- checkExternals currentModule extValues extTypes
 
   -- debugPrint $ "Desugaring Ok."
   -- debugPrint $ show (D.group $ D.nest 2 $ D.text "Desugared syntax:" D.</> D.align (ppr decls'))
@@ -537,7 +468,7 @@ interpDecls mCurrentModuleName decls interp = do
     tc <- askTC
     liftIO $
       execTCWith tc conEnv tyEnv synEnv classEnv instEnv $
-        inferTopDecls renamedDecls tyDecls synDecls classDecls instDecls
+        inferTopDecls renamedDecls tyDecls synDecls classDecls instDecls extValues
 
   debugPrint 1 $ text "Type checking Ok."
   debugPrint 1 $ text "Desugaring ..."
@@ -562,7 +493,7 @@ interpDecls mCurrentModuleName decls interp = do
   -- for de
 
   valEnv <- asks (mcValueTable . lcModuleContext)
-  newValueEnv <- liftIO $ interp valEnv bind
+  newValueEnv <- (extValueEnv ++) <$> liftIO (interp (M.union (M.fromList extValueEnv) valEnv) bind)
   let !() = rnf $ map snd newValueEnv
 
   let newNameTable =
@@ -588,6 +519,26 @@ interpDecls mCurrentModuleName decls interp = do
           }
   pure newMod
 
+-- | Matches the external declarations of a module with the processor's tables.
+checkExternals :: ModuleName -> [Loc (Name, a)] -> [Loc Name] -> Loader v [(Name, v)]
+checkExternals mo extValues extTypes = do
+  prims <- asks lcPrimitives
+  vs <- forM extValues $ \(Loc loc (n, _)) ->
+    case M.lookup n prims of
+      Just v -> pure (n, v)
+      Nothing -> staticError $ nest 2 $ vcat [ppr loc, text "No built-in implementation of the external value:" <+> ppr n]
+  forM_ extTypes $ \(Loc loc n) ->
+    unless (S.member n primitiveTypes) $
+      staticError $ nest 2 $ vcat [ppr loc, text "No built-in external type:" <+> ppr n]
+  let declared = S.fromList (map (fst . unLoc) extValues ++ map unLoc extTypes)
+      missing = [n | n <- M.keys prims ++ S.toList primitiveTypes, moduleOf n == Just mo, not (S.member n declared)]
+  unless (null missing) $
+    staticError $ nest 2 $ vcat [text "Module" <+> ppr mo <+> text "must declare as external:", vcat (map ppr missing)]
+  pure vs
+  where
+    moduleOf (Original m _ _) = Just m
+    moduleOf _ = Nothing
+
 nameError :: (Pretty t) => (t, Doc) -> a
 nameError (l, d) = staticError (nest 2 (ppr l </> d))
 
@@ -600,8 +551,13 @@ readModule fp interp = do
   debugPrint 1 $ text "Parsing Ok."
   debugPrint 2 $ ppr decls
 
-  ms <- forM imports $ \(Import m is) -> do
-    md <- interpModuleWork m interp
+  -- Base is imported implicitly, unless imported explicitly.
+  let imports'
+        | currentModule == baseModule || any ((== baseModule) . importModuleName) imports = imports
+        | otherwise = Import baseModule Nothing : imports
+
+  ms <- forM imports' $ \(Import m is) -> do
+    md <- loadModule m interp
     case is of
       Nothing -> return md
       Just ns ->
@@ -615,8 +571,9 @@ readModule fp interp = do
     updateModuleTable (M.insert currentModule newMod')
     return newMod'
 
-interpModuleWork :: (NFData v) => ModuleName -> (M.Map Name v -> Bind Name -> IO [(Name, v)]) -> Loader v (ModuleInfo v)
-interpModuleWork mo interp = do
+-- | Loads a module by name, unless it is loaded already.
+loadModule :: (NFData v) => ModuleName -> (M.Map Name v -> Bind Name -> IO [(Name, v)]) -> Loader v (ModuleInfo v)
+loadModule mo interp = do
   modTable <- getModuleTable
   case M.lookup mo modTable of
     Just modData -> return modData

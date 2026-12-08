@@ -446,6 +446,7 @@ kindOfName :: TypeTable -> Name -> Maybe Kind
 kindOfName tbl c = case c of
   Original _ (System (NTuple n)) _ -> Just (tupleKi n)
   Original _ (System (NWTuple n)) _ -> Just (tupleKi n)
+  _ | c == nameTyRev -> Just (arrKi typeKi typeKi)
   _ -> M.lookup c tbl
   where
     tupleKi n = foldr arrKi typeKi (replicate n typeKi)

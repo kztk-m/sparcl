@@ -384,7 +384,7 @@ topDecls :: (Monad m) => P m (Decls 'Parsing (Loc (TopDecl 'Parsing)))
 topDecls = Decls () <$> P.many topDecl
 
 topDecl :: (Monad m) => P m (Loc (TopDecl 'Parsing))
-topDecl = typeDecl <|> dataDecl <|> (fmap DDecl <$> localDecl) <|> classDecl <|> instanceDecl
+topDecl = typeDecl <|> dataDecl <|> externalDecl <|> (fmap DDecl <$> localDecl) <|> classDecl <|> instanceDecl
   where
     tyLHS = do
       c <- L.lexeme sp conName
@@ -398,13 +398,24 @@ topDecl = typeDecl <|> dataDecl <|> (fmap DDecl <$> localDecl) <|> classDecl <|>
       where
         normalDecl c bs = do
           void $ symbol "="
-          DData c bs <$> (P.try cdecl <|> gadtCDecl bs) `P.sepBy1` symbol "|"
+          DData Ordinary c bs <$> (P.try cdecl <|> gadtCDecl bs) `P.sepBy1` symbol "|"
 
         gadtDecl c bs = do
           void $ keyword "where"
           cs <- P.many (keyword "sig" *> gadtCDecl bs)
           void $ keyword "end"
-          return $ DData c bs cs
+          return $ DData Ordinary c bs cs
+
+    -- external sig x : t / external data T x1 ... xn
+    externalDecl = loc $ do
+      void $ keyword "external"
+      externalData <|> externalSig
+      where
+        externalData = do
+          void $ keyword "data"
+          (c, bs) <- tyLHS
+          return $ DData External c bs []
+        externalSig = DDecl . unLoc <$> sigDecl External
 
     gadtCDecl bs = do
       start <- getSrcLoc
@@ -436,7 +447,7 @@ localDecl = localDeclWith introForAll
 
 -- | 'localDecl' whose signatures are quantified by the given function.
 localDeclWith :: (Monad m) => (LTy 'Parsing -> LTy 'Parsing) -> P m (LDecl 'Parsing)
-localDeclWith quant = defDecl <|> sigDeclWith quant <|> fixityDecl
+localDeclWith quant = defDecl <|> sigDeclWith Ordinary quant <|> fixityDecl
 
 defDecl :: (Monad m) => P m (LDecl 'Parsing)
 defDecl = do
@@ -468,18 +479,18 @@ defBody = do
   c <- clause
   return (ps, c)
 
-sigDecl :: (Monad m) => P m (LDecl 'Parsing)
-sigDecl = sigDeclWith introForAll
+sigDecl :: (Monad m) => Linkage -> P m (LDecl 'Parsing)
+sigDecl lk = sigDeclWith lk introForAll
 
-sigDeclWith :: (Monad m) => (LTy 'Parsing -> LTy 'Parsing) -> P m (LDecl 'Parsing)
-sigDeclWith quant = do
+sigDeclWith :: (Monad m) => Linkage -> (LTy 'Parsing -> LTy 'Parsing) -> P m (LDecl 'Parsing)
+sigDeclWith lk quant = do
   start <- getSrcLoc
   void $ keyword "sig"
   x <- varOpName
   sp
   void $ symbol ":"
   t <- quant <$> typeExpr
-  return (Loc (start <> location t) $ DSig x t)
+  return (Loc (start <> location t) $ DSig lk x t)
 
 fixityDecl :: (Monad m) => P m (LDecl 'Parsing)
 fixityDecl = do

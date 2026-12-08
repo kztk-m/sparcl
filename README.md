@@ -70,6 +70,12 @@ Typing `:help` and then enter will show the help as below.
 
 Currently, there is no batch execution mode. Invoking the executable with a file name is equivalent to invoking it without a file name and executing command `:load`.
 
+The standard module `Base` (the types `Int`, `Char`, `Rational`, `Bool`, the arithmetic operators, the comparison functions, ...) is the file `sparcl_stdlib/Base.sparcl`.
+Every module imports it implicitly, unless it imports `Base` explicitly (for example, `import Base (Int, eqInt)`).
+`cabal run` finds the standard modules in the source tree.
+An executable run directly looks for them in the data directory of the installed package; the option `--stdlib=DIR` gives another directory.
+See [`notes/Stdlib.md`](notes/Stdlib.md).
+
 Synopses of `Examples`
 ----------------------
 

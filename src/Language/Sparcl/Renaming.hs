@@ -314,7 +314,7 @@ renameLocalDeclsWork
 renameLocalDeclsWork _ _ _ (HDecls v _) _ = absurd v
 renameLocalDeclsWork level' localnames currnames (Decls _ decls) cont = do
   let defs = [ (loc, unBare n, pcs)  | Loc loc (DDef n pcs) <- decls ]
-  let sigs = [ (loc, unBare n, t)    | Loc loc (DSig n t) <- decls ]
+  let sigs = [ (loc, unBare n, t)    | Loc loc (DSig _ n t) <- decls ]
   let fixs = [ (loc, unBare n, p, a) | Loc loc (DFixity n p a) <- decls ]
 
   let localnames' = M.union currnames localnames
@@ -350,7 +350,7 @@ renameLocalDeclsWork level' localnames currnames (Decls _ decls) cont = do
     insertSigs _sigs [] = [] -- sigs must be []
     insertSigs sigs (defs:defss) =
       let (sigs1, sigs2) = partition (`definedInDefs` defs) sigs
-      in ([Loc loc (DSig n t) | (loc, n, t) <- sigs1] ++ defs) : insertSigs sigs2 defss
+      in ([Loc loc (DSig Ordinary n t) | (loc, n, t) <- sigs1] ++ defs) : insertSigs sigs2 defss
 
     definedInDefs (_, n, _) defs = n `elem` [ nm | Loc _ (DDef nm _) <- defs ]
 
@@ -448,14 +448,18 @@ renameTopDecls ::
                [Loc ClassDeclR],
                [Loc InstDeclR],
                BoundVars,
-               OpTable)
+               OpTable,
+               ([Loc (Name, LTy 'Renaming)], [Loc Name])) -- external values and types
 renameTopDecls _ (HDecls v _) = absurd v
 renameTopDecls currentModule (Decls _ topdecls) = do
-  let decls = [ Loc loc d | Loc loc (DDecl d) <- topdecls ]
+  let allDecls = [ Loc loc d | Loc loc (DDecl d) <- topdecls ]
+  let extSigs = [ (loc, unBare n, t) | Loc loc (DSig External n t) <- allDecls ]
+  let decls = [ d | d <- allDecls, not (isExternalSig (unLoc d)) ]
   let defs = [ (loc, unBare n, pcs)  | Loc loc (DDef n pcs) <- decls ]
 
   let dataDecls = [ (loc, unBare n, bs, cds) |
-                    Loc loc (DData n bs cds) <- topdecls ]
+                    Loc loc (DData _ n bs cds) <- topdecls ]
+  let extTypes = [ Loc loc (toOrig (unBare n)) | Loc loc (DData External n _ _) <- topdecls ]
   let typeDecls = [ (loc, unBare n, bs, ty) | Loc loc (DType n bs ty) <- topdecls ]
 
   let classDecls = [ (loc, unBare c, xs, sups, declList cds) |
@@ -464,13 +468,15 @@ renameTopDecls currentModule (Decls _ topdecls) = do
                     (k, Loc loc (DInst mx ty ids)) <- zip [0..] [ d | d@(Loc _ DInst {}) <- topdecls ] ]
 
   let ns  = [ n | (_, n, _) <- defs ]
+  let extNames = [ (loc, n) | (loc, n, _) <- extSigs ]
 
-  let methods = [ (l, unBare n) | (_, _, _, _, cds) <- classDecls, Loc l (DSig n _) <- cds ]
+  let methods = [ (l, unBare n) | (_, _, _, _, cds) <- classDecls, Loc l (DSig _ n _) <- cds ]
   let namedInsts = [ (loc, unBare x) | Loc loc (DInst (Just x) _ _) <- topdecls ]
 
   let conName (NormalC c _)      = c
       conName (GeneralC c _) = c
   let names = ns
+              ++ map snd extNames
               ++ [ n | (_, n, _, _) <- dataDecls ]
               ++ [ unBare n | (_, _, _, cds) <- dataDecls, n <- map (conName . unLoc) cds ]
               ++ [ n | (_, n, _, _) <- typeDecls ]
@@ -478,15 +484,15 @@ renameTopDecls currentModule (Decls _ topdecls) = do
               ++ map snd methods
               ++ [ n | (_, n, _, _) <- instDecls ]
   -- FIXME: check there is no overlaps in names.
-  -- For now, only methods and named instances are checked.
-  let valueNames = [ (loc, n) | (loc, n, _) <- defs ] ++ methods ++ namedInsts
-  forM_ (methods ++ namedInsts) $ \(loc, n) ->
+  -- For now, only methods, named instances and external values are checked.
+  let valueNames = [ (loc, n) | (loc, n, _) <- defs ] ++ methods ++ namedInsts ++ extNames
+  forM_ (methods ++ namedInsts ++ extNames) $ \(loc, n) ->
     when (length (filter ((== n) . snd) valueNames) > 1) $
       throwError (loc, text "Duplicate definition of" <+> ppr n)
 
   -- fixity declarations in class bodies
   classOpTable <- fmap (M.fromList . concat) $ forM classDecls $ \(_, c, _, _, cds) -> do
-    let ms = [ unBare n | Loc _ (DSig n _) <- cds ]
+    let ms = [ unBare n | Loc _ (DSig _ n _) <- cds ]
     forM [ (l, unBare n, p, a) | Loc l (DFixity n p a) <- cds ] $ \(l, n, p, a) -> do
       unless (n `elem` ms) $
         throwError (l, text "Fixity declaration in class" <+> ppr c <+> text "is allowed only for its methods:" <+> ppr n)
@@ -500,7 +506,8 @@ renameTopDecls currentModule (Decls _ topdecls) = do
   let ns' = [ toOrig n | n <- ns ]
   let level' = length ns
 
-  let currnames = foldr (uncurry M.insert) M.empty $ zip ns ns'
+  let currnames = foldr (uncurry M.insert) M.empty $
+                    zip ns ns' ++ [ (n, toOrig n) | (_, n) <- extNames ]
 
 
   local (\rnEnv -> rnEnv { rnNameTable = M.unionWith S.union nameTbl (rnNameTable rnEnv),
@@ -526,6 +533,10 @@ renameTopDecls currentModule (Decls _ topdecls) = do
           return $ Loc cloc $ GeneralC (toOrig $ unBare c) ty'
       return $ Loc loc (toOrig n, bs', cdecls')
 
+    extSigs' <- forM extSigs $ \(loc, n, t) -> do
+      t' <- renameTy 0 M.empty t
+      return $ Loc loc (toOrig n, t')
+
     renameLocalDeclsWork level' M.empty currnames (Decls () decls) $ \ds' _ _ _boundVars _ opTable ->
       local (\rnEnv -> rnEnv { rnOpTable = M.union opTable (rnOpTable rnEnv) }) $ do
         classDecls' <- mapM renameClassDecl classDecls
@@ -536,9 +547,13 @@ renameTopDecls currentModule (Decls _ topdecls) = do
                 classDecls',
                 instDecls',
                 S.fromList $ map toOrig names,
-                M.union opTable classOpTable)
+                M.union opTable classOpTable,
+                (extSigs', extTypes))
   where
     toOrig n = Original currentModule n (Bare n)
+
+    isExternalSig (DSig External _ _) = True
+    isExternalSig _                   = False
 
     declList (Decls _ ds)  = ds
     declList (HDecls v _) = absurd v
@@ -552,7 +567,7 @@ renameTopDecls currentModule (Decls _ topdecls) = do
 
       sups' <- forM sups $ renameTy lv nm
 
-      let sigs = [ (l, unBare n, t) | Loc l (DSig n t) <- cds ]
+      let sigs = [ (l, unBare n, t) | Loc l (DSig _ n t) <- cds ]
       let ms   = [ n | (_, n, _) <- sigs ]
       sigs' <- forM sigs $ \(l, n, t) -> do
         t' <- renameTy lv nm t
@@ -574,7 +589,7 @@ renameTopDecls currentModule (Decls _ topdecls) = do
       ty' <- renameTy 0 M.empty ty
 
       forM_ ids $ \case
-        Loc l (DSig _ _) ->
+        Loc l DSig {} ->
           throwError (l, text "A signature declaration is not allowed in an instance declaration.")
         Loc l DFixity {} ->
           throwError (l, text "A fixity declaration is not allowed in an instance declaration.")

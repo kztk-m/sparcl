@@ -1,0 +1,4 @@
+-- It is intentional that this program causes an error.
+-- The processor has no external type of a user module.
+
+external data T
