@@ -142,13 +142,14 @@ evalU env expr = case expr of
     VRes f1 b1 <- evalU env e1
     VFun h     <- evalU env e2
     let c = nameTuple 2
-    return $ VRes (\hp -> do
+    lvl <- ask
+    return $ VRes (\hp -> local (const lvl) $ do
                       a <- f1 hp
                       VRes f2 _ <- h a -- (VBang a)
                       b <- f2 hp
                       return $ VCon c [a, b])
                   (\case
-                      VCon c' [a,b] | c' == c -> do
+                      VCon c' [a,b] | c' == c -> local (const lvl) $ do
                                         VRes _ b2 <- h a -- (VBang a)
                                         hp2 <- b2 b
                                         hp1 <- b1 a

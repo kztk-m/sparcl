@@ -1,0 +1,15 @@
+-- The function given to pin captures the argument of the unlifted function
+-- and binds invertible variables: they must not reuse its address.
+
+sig f : rev Int -o rev (Bool, (Bool, Bool, Int))
+def f r = pin (rev True) (\_ -> case rev (rev False, rev True) of rev (c, d) -> rev (c, d, r) end)
+
+def fs = unlift f
+
+def t1 = case fs of (g, _) -> g 5 end
+def t2 = case fs of (_, g) -> g (True, (False, True, 5)) end
+
+-- Expected values
+
+def t1' = (True, (False, True, 5))
+def t2' = 5

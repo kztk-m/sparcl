@@ -280,6 +280,7 @@ main = hspec $ do
       , ("RevStar.sparcl", "Main", tNames 24)
       , ("RevStarModB.sparcl", "Examples.RevStarModB", tNames 5)
       , ("EffectArrowBij.sparcl", "Main", tNames 6)
+      , ("PinLevel.sparcl", "Main", tNames 2)
       ]
       $ \(f, m, ns) ->
         loadEval tc ("./Examples" </> f) `before` checkExpected f m ns
