@@ -108,22 +108,22 @@ An effect declaration needs the classes of `Base` and `Base.Internal`; a module 
 Meaning
 -------
 
-A computation of type `R x1 ... xn a` is represented by an arrow of type `T Heap a`.
-`Heap` is the heap of the values of the invertible variables free in the computation, as the evaluator uses it in the forward and backward evaluations of `rev` values.
+A computation of type `R x1 ... xn a` is represented by an arrow of type `T Resources a`.
+`Resources` are the values of the invertible variables free in the computation, indexed by their addresses, as the evaluator uses them in the forward and backward evaluations of `rev` values.
 It is not a type of Sparcl, and an arrow passes it to the functions of the `Bij` given to `internalArr` without looking at it, since the methods of the arrow classes are polymorphic.
 
 The methods are built from the methods of the arrow classes as follows, where `x`, `y`, ... are fresh invertible variables:
 
-* `pureR e`: `internalArr` of the forward and backward evaluations of `e`, from the heap to the value and back.
-* `bindR m k`: the heap is split between `m` and `k`, `internalFirst` applies `m` to its part, the result is bound to `x` in the other part, and `k x` is applied to it.
-* `unpairE e k`: forward, `e` is evaluated and its components bound to `x` and `y` in the heap, then `k x y` is applied; backward, the values of `x` and `y` are evaluated backward through `e`.
+* `pureR e`: `internalArr` of the forward and backward evaluations of `e`, from the resources to the value and back.
+* `bindR m k`: the resources are split between `m` and `k`, `internalFirst` applies `m` to its part, the result is bound to `x` in the other part, and `k x` is applied to it.
+* `unpairE e k`: forward, `e` is evaluated and its components bound to `x` and `y` in the resources, then `k x y` is applied; backward, the values of `x` and `y` are evaluated backward through `e`.
 * `ununitE e m`: as `unpairE`, with no variables to bind; forward, `e` is checked to evaluate to `()`.
 * `invertE f e`: `f x` has no free invertible variables but `x`, since `f` is unrestricted; it is made an arrow of type `T a b`, inverted with `internalInvert`, and applied to `e`.
-* `pinE e h`: the heap is split between `e` and `h`, and `internalPin` applies `h v` to the second part for the value `v` of `e`, as `pin` does.
+* `pinE e h`: the resources are split between `e` and `h`, and `internalPin` applies `h v` to the second part for the value `v` of `e`, as `pin` does.
 
-The heap is split as the evaluator does for the arguments of a constructor in a `rev` value: forward, both parts get the whole heap and each reads only its own variables; backward, the heaps of the two parts are joined, which are disjoint by linearity.
-So the functions of the `Bij` given to `internalArr` are not inverse on whole heaps: forward they read a part of the heap they are given, and backward they give back that part only.
-An arrow cannot observe this, since it does not look at the heap, and the computations are closed where values enter or leave them (`invertE`).
+The resources are split as the evaluator does for the arguments of a constructor in a `rev` value: forward, both parts get all the resources and each reads only its own variables; backward, the resources of the two parts are joined, which are disjoint by linearity.
+So the functions of the `Bij` given to `internalArr` are not inverse on whole resources: forward they read a part of the resources they are given, and backward they give back that part only.
+An arrow cannot observe this, since it does not look at the resources, and the computations are closed where values enter or leave them (`invertE`).
 
 The methods are implemented in Haskell (`EffectImpl.hs`), as functions of the dictionaries of the arrow classes.
 
@@ -158,7 +158,7 @@ Implementation
 | Kinds | `Typing/Typing.hs` | the kinds of `R` and of the type after `via`, inferred with the data types, synonyms and classes |
 | Type checking | `Typing/Typing.hs`, `Typing/TCMonad.hs` | the choice of the arrow instances and the types of the generated instances (`checkEffectDecls`, `TypedEffectInstance`), registered with the declared instances before the definitions are checked |
 | Desugaring | `Desugar.hs`, `Name.hs` | each generated instance is a function of its instance arguments returning a dictionary whose methods are the Haskell functions applied to the dictionary of the arrow class (`desugarEffectInstance`; the names `effectInstName`, `effectHookName`) |
-| Evaluation | `EffectImpl.hs`, `Value.hs`, `Module.hs` | the methods (`effectHooks`), the heap as a value (`VHeap`), and the methods among the processor's values |
+| Evaluation | `EffectImpl.hs`, `Value.hs`, `Module.hs` | the methods (`effectHooks`), the resources as a value (`VResources`), and the methods among the processor's values |
 
 
 Limitations

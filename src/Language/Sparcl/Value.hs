@@ -19,8 +19,8 @@ data Value
   = VCon !Name ![Value]
   | VLit !Literal
   | VFun !(Value -> Eval Value)
-  | VRes !(Heap -> Eval Value) !(Value -> Eval Heap)
-  | VHeap !Heap
+  | VRes !(Resources -> Eval Value) !(Value -> Eval Resources)
+  | VResources !Resources
 
 newtype Eval a = MkEval (Reader Int a) deriving (Functor, Applicative, Monad, MonadReader Int, MonadFix)
 
@@ -48,7 +48,7 @@ instance NFData Value where
   rnf (VLit l) = rnf l
   rnf (VFun _) = ()
   rnf (VRes _ _) = ()
-  rnf (VHeap h) = rnf h
+  rnf (VResources h) = rnf h
 
 instance Pretty Value where
   pprPrec _ (VCon c vs)
@@ -65,7 +65,7 @@ instance Pretty Value where
   pprPrec _ (VLit l) = ppr l
   pprPrec _ (VFun _) = D.text "<function>"
   pprPrec _ (VRes _ _) = D.text "<reversible computation>"
-  pprPrec _ (VHeap h) = pprHeap h
+  pprPrec _ (VResources h) = pprResources h
 
 -- type Eval = ReaderT Int (Either String)
 
@@ -111,10 +111,10 @@ evalTest a = return $ runEval a
 --   Right v -> return v
 
 type Addr = Int
-type Heap = M.Map Addr Value
+type Resources = M.Map Addr Value
 
-pprHeap :: Heap -> Doc
-pprHeap heap =
+pprResources :: Resources -> Doc
+pprResources heap =
   D.encloseSep (D.text "{") (D.text "}") (D.comma D.<> D.space) $
     [ ppr k D.<+> D.text "=" D.<+> ppr v
     | (k, v) <- M.toList heap
@@ -130,25 +130,25 @@ newAddrs n f = do
   i <- ask
   local (+ n) $ f [i .. i + n - 1]
 
-lookupHeap :: Addr -> Heap -> Eval Value
-lookupHeap n heap = case M.lookup n heap of
-  Nothing -> rtError $ D.text "Undefined addr" D.<+> D.ppr n D.<+> D.text "in" D.<+> pprHeap heap
+lookupResources :: Addr -> Resources -> Eval Value
+lookupResources n heap = case M.lookup n heap of
+  Nothing -> rtError $ D.text "Undefined addr" D.<+> D.ppr n D.<+> D.text "in" D.<+> pprResources heap
   Just v -> return v
 
-extendHeap :: Addr -> Value -> Heap -> Heap
-extendHeap = M.insert
+extendResources :: Addr -> Value -> Resources -> Resources
+extendResources = M.insert
 
-unionHeap :: Heap -> Heap -> Heap
-unionHeap = M.union
+unionResources :: Resources -> Resources -> Resources
+unionResources = M.union
 
-emptyHeap :: Heap
-emptyHeap = M.empty
+emptyResources :: Resources
+emptyResources = M.empty
 
-removeHeap :: Addr -> Heap -> Heap
-removeHeap = M.delete
+removeResources :: Addr -> Resources -> Resources
+removeResources = M.delete
 
-removesHeap :: [Addr] -> Heap -> Heap
-removesHeap xs heap = foldl (flip removeHeap) heap xs
+removesResources :: [Addr] -> Resources -> Resources
+removesResources xs heap = foldl (flip removeResources) heap xs
 
-singletonHeap :: Addr -> Value -> Heap
-singletonHeap = M.singleton
+singletonResources :: Addr -> Value -> Resources
+singletonResources = M.singleton

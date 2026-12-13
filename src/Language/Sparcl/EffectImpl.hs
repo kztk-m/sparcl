@@ -64,7 +64,7 @@ compV comp x y = do
 
 -- * The methods
 
-unRes :: Value -> (Heap -> Eval Value, Value -> Eval Heap)
+unRes :: Value -> (Resources -> Eval Value, Value -> Eval Resources)
 unRes (VRes f b) = (f, b)
 unRes _ = cannotHappen $ text "Not a VRes"
 
@@ -76,23 +76,23 @@ unUnit :: Value -> ()
 unUnit (VCon c []) | c == nameUnit = ()
 unUnit _                           = cannotHappen $ text "Not a unit"
 
-unHeap :: Value -> Heap
-unHeap (VHeap h) = h
-unHeap _ = cannotHappen $ text "Not a heap"
+unResources :: Value -> Resources
+unResources (VResources h) = h
+unResources _ = cannotHappen $ text "Not resources"
 
--- | The arrow of type @arr Heap (Heap, Heap)@ splitting the heap between two
+-- | The arrow of type @arr Resources (Resources, Resources)@ splitting the resources between two
 --   computations.
-splitHeapArr :: Value -> Eval Value
-splitHeapArr arr = arrV arr fwd bwd
+splitResourcesArr :: Value -> Eval Value
+splitResourcesArr arr = arrV arr fwd bwd
   where
     fwd vh = return $ VCon (nameTuple 2) [vh, vh]
     bwd vp = do
       let (h1, h2) = unPair vp
-      return $ VHeap $ unionHeap (unHeap h1) (unHeap h2)
+      return $ VResources $ unionResources (unResources h1) (unResources h2)
 
--- | The arrow of type @arr Heap a@ for a value of type @rev a@.
+-- | The arrow of type @arr Resources a@ for a value of type @rev a@.
 resArr :: Value -> Value -> Eval Value
-resArr arr rx = arrV arr (f . unHeap) (b >=> return . VHeap)
+resArr arr rx = arrV arr (f . unResources) (b >=> return . VResources)
   where
     (f, b) = unRes rx
 
@@ -108,22 +108,22 @@ effectBindR dict = do
   let ArrowMethods{amArr = arr, amComp = comp, amFirst = first} = arrowMethods dict
   return $ VFun $ \ma -> return $ VFun $ \k -> do
     newAddr $ \addr -> do
-      a0 <- splitHeapArr arr
+      a0 <- splitResourcesArr arr
       a1 <- applyV first ma
       a01 <- compV comp a0 a1
       let vf vp = do
             let (e1, e2) = unPair vp
-            let h1 = singletonHeap addr e1
-            let h2 = unHeap e2
-            return $ VHeap $ unionHeap h1 h2
+            let h1 = singletonResources addr e1
+            let h2 = unResources e2
+            return $ VResources $ unionResources h1 h2
       let vb vh = do
-            let h = unHeap vh
-            va <- lookupHeap addr h
-            let h' = removeHeap addr h
-            return $ VCon (nameTuple 2) [va, VHeap h']
+            let h = unResources vh
+            va <- lookupResources addr h
+            let h' = removeResources addr h
+            return $ VCon (nameTuple 2) [va, VResources h']
       a2 <- arrV arr vf vb
       a02 <- compV comp a01 a2
-      a3 <- applyV k (VRes (lookupHeap addr) (return . singletonHeap addr))
+      a3 <- applyV k (VRes (lookupResources addr) (return . singletonResources addr))
       compV comp a02 a3
 
 -- | unpairE : rev (a, b) -o (rev a -o rev b -o m c) -o m c
@@ -136,18 +136,18 @@ effectUnpairE dict = do
       let (a1, a2) = case as of
             [x, y] -> (x, y)
             _ -> cannotHappen $ text "newAddrs 2"
-      k' <- applyV k (VRes (lookupHeap a1) (return . singletonHeap a1))
-      g <- applyV k' (VRes (lookupHeap a2) (return . singletonHeap a2))
+      k' <- applyV k (VRes (lookupResources a1) (return . singletonResources a1))
+      g <- applyV k' (VRes (lookupResources a2) (return . singletonResources a2))
       let vf vh = do
-            let h = unHeap vh
+            let h = unResources vh
             (va, vb) <- unPair `fmap` f h
-            return $ VHeap $ extendHeap a2 vb $ extendHeap a1 va h
+            return $ VResources $ extendResources a2 vb $ extendResources a1 va h
       let vb vh = do
-            let h = unHeap vh
-            va <- lookupHeap a1 h
-            vb' <- lookupHeap a2 h
+            let h = unResources vh
+            va <- lookupResources a1 h
+            vb' <- lookupResources a2 h
             hp <- b $ VCon (nameTuple 2) [va, vb']
-            return $ VHeap $ unionHeap (removesHeap as h) hp
+            return $ VResources $ unionResources (removesResources as h) hp
       fix <- arrV arr vf vb
       compV comp fix g
 
@@ -158,12 +158,12 @@ effectUnunitE dict = do
   return $ VFun $ \u -> return $ VFun $ \m -> do
     let (f, b) = unRes u
     let vf vh = do
-          vu <- f (unHeap vh)
+          vu <- f (unResources vh)
           case unUnit vu of
             () -> return vh
     let vb vh = do
           hp <- b (VCon nameUnit [])
-          return $ VHeap $ unionHeap (unHeap vh) hp
+          return $ VResources $ unionResources (unResources vh) hp
     fix <- arrV arr vf vb
     compV comp fix m
 
@@ -174,9 +174,9 @@ effectInvertE dict = do
   return $ VFun $ \f -> return $ VFun $ \y -> do
     ay <- resArr arr y
     newAddr $ \addr -> do
-      g <- applyV f (VRes (lookupHeap addr) (return . singletonHeap addr))
-      let vf va = return $ VHeap $ singletonHeap addr va
-      let vb vh = lookupHeap addr (unHeap vh)
+      g <- applyV f (VRes (lookupResources addr) (return . singletonResources addr))
+      let vf va = return $ VResources $ singletonResources addr va
+      let vb vh = lookupResources addr (unResources vh)
       a0 <- arrV arr vf vb
       ag <- compV comp a0 g
       ainv <- applyV invert ag
@@ -187,7 +187,7 @@ effectPinE :: Value -> Eval Value
 effectPinE dict = do
   let (ArrowMethods{amArr = arr, amComp = comp, amFirst = first}, pin) = subclassMethods dict
   return $ VFun $ \x -> return $ VFun $ \h -> do
-    a0 <- splitHeapArr arr
+    a0 <- splitResourcesArr arr
     ax <- resArr arr x
     a1 <- applyV first ax
     a01 <- compV comp a0 a1

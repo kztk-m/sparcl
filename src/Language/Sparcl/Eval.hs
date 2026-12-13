@@ -94,15 +94,15 @@ evalU env expr = case expr of
     -- VBang (VFun f) <- evalU env e
     VFun f <- evalU env e
     newAddr $ \a -> do
-      VRes f0 b0 <- f (VRes (lookupHeap a)
-                            (return . singletonHeap a))
-      let f0' v = f0 (singletonHeap a v)
+      VRes f0 b0 <- f (VRes (lookupResources a)
+                            (return . singletonResources a))
+      let f0' v = f0 (singletonResources a v)
       let b0' v = do hp <- b0 v
-                     lookupHeap a hp
-      -- let f0' (VBang v) = f0 (singletonHeap a v)
+                     lookupResources a hp
+      -- let f0' (VBang v) = f0 (singletonResources a v)
       --     f0' _         = error "expecting !"
       -- let b0' (VBang v) = do hp <- b0 v
-      --                        lookupHeap a hp
+      --                        lookupResources a hp
       --     b0' _         = error "expecting !"
       let c = nameTuple 2
       -- return $ VCon c [VBang (VFun f0'), VBang (VFun b0')]
@@ -118,7 +118,7 @@ evalU env expr = case expr of
                      case v' of
                        VCon q' us' | q == q' && length us' == length es -> do
                                        envs <- zipWithM runBwd vs us'
-                                       return $ foldr unionHeap emptyHeap envs
+                                       return $ foldr unionResources emptyResources envs
                        _ ->
                          rtError $ text "out of the range:" <+> ppr v' <+> text "for" <+> ppr expr)
 
@@ -153,7 +153,7 @@ evalU env expr = case expr of
                                         VRes _ b2 <- h a -- (VBang a)
                                         hp2 <- b2 b
                                         hp1 <- b1 a
-                                        return $ unionHeap hp1 hp2
+                                        return $ unionResources hp1 hp2
                       _ -> rtError $ text "Expected a pair"
                   )
 
@@ -173,7 +173,7 @@ findMatch (VCon q vs) (PCon q' ps) | q == q' && length vs == length ps =
                                        concat <$> zipWithM findMatch vs ps
 findMatch _ _ = Nothing
 
-evalCaseF :: Env -> Heap -> (Heap -> Eval Value) -> [ (Pat Name, Exp Name, Value -> Eval Bool, Exp Name) ] -> Eval Value
+evalCaseF :: Env -> Resources -> (Resources -> Eval Value) -> [ (Pat Name, Exp Name, Value -> Eval Bool, Exp Name) ] -> Eval Value
 evalCaseF env hp f0 alts = do
   v0 <- f0 hp
   go v0 [] alts
@@ -188,9 +188,9 @@ evalCaseF env hp f0 alts = do
           newAddrs (length binds) $ \as -> do
              let hbinds = zipWith (\a (_, v) -> (a, v)) as binds
              let binds' = zipWith (\a (x, _) ->
-                                     (x, VRes (lookupHeap a) (return . singletonHeap a))) as binds
+                                     (x, VRes (lookupResources a) (return . singletonResources a))) as binds
              VRes f _ <- evalU (extendsEnv binds' env) e
-             res <- f (foldr (uncurry extendHeap) hp hbinds)
+             res <- f (foldr (uncurry extendResources) hp hbinds)
              checkAssert (chExp, ch) checker res
 
     checkAssert :: (Exp Name, Value -> Eval Bool) -> [(Exp Name, Value -> Eval Bool)] -> Value -> Eval Value
@@ -210,11 +210,11 @@ evalCaseF env hp f0 alts = do
       pure res 
 
 
-evalCaseB :: Env -> Value -> (Value -> Eval Heap) -> [ (Pat Name, Exp Name, Value -> Eval Bool, a) ] -> Eval Heap
+evalCaseB :: Env -> Value -> (Value -> Eval Resources) -> [ (Pat Name, Exp Name, Value -> Eval Bool, a) ] -> Eval Resources
 evalCaseB env vres b0 alts = do
   (v, hp) <- go [] alts
-  hp' <- {- trace (show $ text "hp = " <> pprHeap hp <> comma <+> text "v = " <> ppr v) $ -} b0 v
-  return $ unionHeap hp hp'
+  hp' <- {- trace (show $ text "hp = " <> pprResources hp <> comma <+> text "v = " <> ppr v) $ -} b0 v
+  return $ unionResources hp hp'
   where
     mkAssert :: Pat Name -> (Pat Name, Value -> Bool)
     mkAssert p = (p, \v -> case findMatch v p of
@@ -236,15 +236,15 @@ evalCaseB env vres b0 alts = do
           let xs = freeVarsP p
           newAddrs (length xs) $ \as -> do
             let binds' = zipWith (\x a ->
-                                    (x, VRes (lookupHeap a) (return . singletonHeap a))) xs as
+                                    (x, VRes (lookupResources a) (return . singletonResources a))) xs as
             VRes _ b <- {- trace ("Evaluating bodies") $ -} evalU (extendsEnv binds' env) e
             hpBr <- {- trace ("vres = " ++ show (ppr vres)) $ -} b vres
-            v0 <- {- trace ("hpBr = " ++ show (pprHeap hpBr)) $ -} fillPat p <$> zipWithM (\x a -> (x,) <$> lookupHeap a hpBr) xs as
+            v0 <- {- trace ("hpBr = " ++ show (pprResources hpBr)) $ -} fillPat p <$> zipWithM (\x a -> (x,) <$> lookupResources a hpBr) xs as
             () <- checkAllFalse v0 checker $ \pTrue -> 
               rtError $ align $ text "Assertion failed (bwd): the following pattern and value should not match." <> 
                 nest 2 (linebreak <> vsep [ hsep [ text "pattern:" , ppr pTrue ],
                                             hsep [ text "value:  " , ppr v0 ] ])
-            return (v0, removesHeap as hpBr)
+            return (v0, removesResources as hpBr)
         else go (mkAssert p:checker) pes
 
     fillPat :: Pat Name -> [ (Name, Value) ] -> Value
@@ -255,11 +255,11 @@ evalCaseB env vres b0 alts = do
       VCon c (map (flip fillPat bs) ps)
 
 
-runFwd :: Value -> Heap -> Eval Value
+runFwd :: Value -> Resources -> Eval Value
 runFwd (VRes f _) = f
 runFwd _          = \_ -> rtError $ text "expected a reversible comp."
 
-runBwd :: Value -> Value -> Eval Heap
+runBwd :: Value -> Value -> Eval Resources
 runBwd (VRes _ b) = b
 runBwd _          = \_ -> rtError $ text "expected a reversible comp."
 
