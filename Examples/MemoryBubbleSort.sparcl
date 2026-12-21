@@ -1,0 +1,94 @@
+-- Reversible bubble sort on arrays of Base.Memory. A second array records the
+-- swaps, so that the sort can be run backward.
+
+import Base.Memory
+
+def runMem' = runMem
+
+sig fwd : (rev a -o rev b) -> a -> b
+def fwd h = case unlift h of (f, _) -> f end
+
+sig liftBool : Bool -> rev Bool
+def liftBool True = rev True
+           | False = rev False
+
+sig addInt : Int -> rev Int -o rev Int
+def addInt m = lift (\n -> n + m) (\n -> n - m)
+
+-- Swaps x and y if y < x, and then counts the swap in c, which becomes i + 1
+-- exactly when they are swapped.
+sig compareSwap : Int -> rev (Int, Int, Int) -o rev (Int, Int, Int)
+def compareSwap i t =
+  case pin t (\(x, y, _) -> liftBool (ltInt y x)) of
+    rev ((x, y, c), True) -> rev (y, x, addInt 1 c) with \(_, _, c) -> eqInt c (i + 1)
+  | rev ((x, y, c), False) -> rev (x, y, c)
+  end
+
+-- Compares a[j-1] and a[j], recording a swap in d[j-i-1].
+sig bsortStep : Int -> Int -> rev (MArray Int, MArray Int) -o MemR (MArray Int, MArray Int)
+def bsortStep i j (rev* (a, d)) =
+  bindR (sliceAt (j - 1) a) (\(rev* (a1, e2, a3)) ->
+  bindR (sliceAt 0 a3) (\(rev* (a3, e4, a5)) ->
+  bindR (sliceAt (j - i - 1) d) (\(rev* (d1, c, d3)) ->
+  let rev* (e2, e4, c) <- compareSwap i (rev (e2, e4, c)) in
+  bindR (combineAt (j - i - 1) (rev (d1, c, d3))) (\d ->
+  bindR (combineAt 0 (rev (a3, e4, a5))) (\a3 ->
+  bindR (combineAt (j - 1) (rev (a1, e2, a3))) (\a ->
+  pureR (rev (a, d))))))))
+
+sig bsortLoop : Int -> Int -> Int -> rev (MArray Int, MArray Int) -o MemR (MArray Int, MArray Int)
+def bsortLoop n i j p =
+  case eqInt i n of
+    True -> pureR p
+  | False ->
+      case eqInt j i of
+        True -> bsortLoop n (i + 1) (n - 1) p
+      | False -> bindR (bsortStep i j p) (bsortLoop n i (j - 1))
+      end
+  end
+
+sig bsortWithLength : Int -> rev (MArray Int) -o MemR (MArray Int, MArray Int)
+def bsortWithLength n a = bindR (newMArray eqInt n 0 (rev ())) (\d -> bsortLoop n 0 (n - 1) (rev (a, d)))
+
+sig bsort : rev (MArray Int) -o MemR (MArray Int, MArray Int)
+def bsort a =
+  let rev* (l, a) <- lengthMArray a in
+  bindR (pinE l (\n -> bsortWithLength n a)) (\(rev* (l, (a, d))) ->
+  pureR (rev (checkLengthMArray l a, d)))
+
+-- runs
+
+sig bsortIArray : rev (IArray Int) -o MemR (IArray Int, IArray Int)
+def bsortIArray arr =
+  bindR (thaw arr) (\a ->
+  bindR (bsort a) (\(rev* (a, d)) ->
+  bindR (freeze a) (\a ->
+  bindR (freeze d) (\d ->
+  pureR (rev (a, d))))))
+
+data List a = Nil | Cons a (List a)
+
+sig len : List a -> Int
+def len Nil = 0
+      | (Cons _ xs) = 1 + len xs
+
+sig nth : List Int -> Int -> Int
+def nth (Cons x xs) i = case eqInt i 0 of True -> x | False -> nth xs (i - 1) end
+
+sig fromList : List Int -> IArray Int
+def fromList xs = fwd (generate eqInt (len xs) (nth xs)) ()
+
+def input1 = fromList (Cons 2 (Cons 5 (Cons 4 (Cons 0 (Cons 3 (Cons 1 Nil))))))
+def input2 = fromList (Cons 3 (Cons 2 (Cons 1 (Cons 0 Nil))))
+
+def t1 = runMem (fwdMem (unliftE bsortIArray) input1)
+def t2 = runMem (bwdMem (unliftE bsortIArray) t1)
+def t3 = runMem (fwdMem (unliftE bsortIArray) input2)
+def t4 = runMem (bwdMem (unliftE bsortIArray) t3)
+
+-- Expected values
+
+def t1' = (fromList (Cons 0 (Cons 1 (Cons 2 (Cons 3 (Cons 4 (Cons 5 Nil)))))), fromList (Cons 2 (Cons 4 (Cons 3 (Cons 0 (Cons 1 (Cons 0 Nil)))))))
+def t2' = input1
+def t3' = (fromList (Cons 0 (Cons 1 (Cons 2 (Cons 3 Nil)))), fromList (Cons 3 (Cons 2 (Cons 1 (Cons 0 Nil)))))
+def t4' = input2

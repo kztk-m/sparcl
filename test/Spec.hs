@@ -289,6 +289,7 @@ main = hspec $ do
       , ("MemoryArray.sparcl", "Main", tNames 10)
       , ("MemoryArrayPrograms.sparcl", "Main", tNames 4)
       , ("MemoryRef.sparcl", "Main", tNames 7)
+      , ("MemoryBubbleSort.sparcl", "Main", tNames 4)
       ]
       $ \(f, m, ns) ->
         loadEval tc ("./Examples" </> f) `before` checkExpected f m ns
