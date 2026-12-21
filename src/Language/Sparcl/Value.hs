@@ -14,6 +14,7 @@ import Language.Sparcl.Name
 import Control.Monad (zipWithM)
 import Control.Monad.Fail
 import Control.Monad.Fix (MonadFix (..))
+import System.IO.Unsafe (unsafeInterleaveIO)
 
 data Value
   = VCon !Name ![Value]
@@ -22,7 +23,7 @@ data Value
   | VRes !(Resources -> Eval Value) !(Value -> Eval Resources)
   | VResources !Resources
 
-newtype Eval a = MkEval (Reader Int a) deriving (Functor, Applicative, Monad, MonadReader Int, MonadFix)
+newtype Eval a = MkEval (ReaderT Int IO a) deriving (Functor, Applicative, Monad, MonadReader Int, MonadFix, MonadIO)
 
 eqCheck :: Value -> Value -> Maybe Bool
 eqCheck (VLit l1) (VLit l2) = Just (l1 == l2)
@@ -32,8 +33,17 @@ eqCheck _ _ = Nothing
 instance Show Value where
   show = prettyShow
 
-runEval :: Eval a -> a
-runEval (MkEval a) = runReader a 0
+runEval :: Eval a -> IO a
+runEval = runEvalAt 0
+
+runEvalAt :: Int -> Eval a -> IO a
+runEvalAt lvl (MkEval a) = runReaderT a lvl
+
+-- | Runs a computation when its result is demanded, as for recursive bindings.
+lazily :: Eval a -> Eval a
+lazily m = do
+  lvl <- ask
+  liftIO $ unsafeInterleaveIO $ runEvalAt lvl m
 
 instance MonadFail Eval where
   fail = cannotHappen . D.text
@@ -104,7 +114,7 @@ pprEnv env =
     ]
 
 evalTest :: Eval a -> IO a
-evalTest a = return $ runEval a
+evalTest = runEval
 
 -- case runReaderT a 0 of
 --   Left  s -> Fail.fail s

@@ -29,7 +29,7 @@ import           Language.Sparcl.Pretty      hiding ((<$>))
 evalUBindWork :: Env -> Bind Name -> Eval (Env, [(Name,Value)]) 
 evalUBindWork env ds = do
     rec ev  <- mapM (\(n,_,e) -> do
-                        v <- evalU env' e
+                        v <- lazily (evalU env' e)
                         return (n,v)) ds
         let env' = extendsEnv ev env
     pure (env', ev) 

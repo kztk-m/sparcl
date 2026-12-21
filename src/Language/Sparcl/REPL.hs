@@ -377,7 +377,7 @@ fromLoader m = do
   liftIO $ runLoaderWith stdlib sps dl tc primitiveValues mc m
 
 evalInterp :: M.Map Name Value -> Bind Name -> IO [(Name, Value)]
-evalInterp env bind = pure $ M.toList $ runEval (evalUBind env bind)
+evalInterp env bind = M.toList <$> runEval (evalUBind env bind)
 
 procLoad :: String -> REPL ()
 procLoad fp = do
@@ -436,7 +436,7 @@ procType str = do
 procExp :: String -> REPL ()
 procExp "" = waitCommand
 procExp str = do
-  res <- tryExec $ fromLoader $ valueOfExpressionStr str (\env bind -> pure $ runEval (evalUBindNoAcc env bind))
+  res <- tryExec $ fromLoader $ valueOfExpressionStr str (\env bind -> runEval (evalUBindNoAcc env bind))
 
   case res of
     Nothing -> waitCommand
