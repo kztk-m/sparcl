@@ -1,0 +1,40 @@
+-- Computations of Mem and MemR without the heap, run by runMem.
+
+import Base.Memory
+
+sig addMR : Int -> rev Int -o MemR Int
+def addMR n = liftE (MemBij (\x -> pure (x + n)) (\y -> pure (y - n)))
+
+sig swapMR : rev (a, b) -o MemR (b, a)
+def swapMR (rev* (x, y)) = pureR (rev (y, x))
+
+sig incFst : rev (Int, a) -o MemR (Int, a)
+def incFst (rev* (x, y)) = bindR (addMR 1 x) (\x' -> pureR (rev (x', y)))
+
+sig decMR : rev Int -o MemR Int
+def decMR = invertE (addMR 1)
+
+sig addFst : rev (Int, Int) -o MemR (Int, Int)
+def addFst (rev* (s, x)) = pinE s (\n -> addMR n x)
+
+def t1 = runMem (pure 3 >>= (\x -> pure (x + 1)))
+def t2 = runMem (fmap (\x -> x * 2) (pure 5))
+def t3 = runMem (fwdMem (unliftE (addMR 1)) 10)
+def t4 = runMem (bwdMem (unliftE (addMR 1)) 11)
+def t5 = runMem (fwdMem (unliftE swapMR) (1, True))
+def t6 = runMem (bwdMem (unliftE incFst) (2, True))
+def t7 = runMem (fwdMem (unliftE decMR) 10)
+def t8 = runMem (fwdMem (unliftE addFst) (3, 4))
+def t9 = runMem (bwdMem (unliftE addFst) (3, 7))
+
+-- Expected values
+
+def t1' = 4
+def t2' = 10
+def t3' = 11
+def t4' = 10
+def t5' = (True, 1)
+def t6' = (1, True)
+def t7' = 9
+def t8' = (3, 7)
+def t9' = (3, 4)

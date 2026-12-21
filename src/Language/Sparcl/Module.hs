@@ -33,6 +33,7 @@ import Language.Sparcl.Core.Syntax
 import Language.Sparcl.Desugar
 import Language.Sparcl.EffectImpl (effectHooks)
 import Language.Sparcl.Exception
+import Language.Sparcl.MemoryImpl (memoryTypes, memoryValues)
 import Language.Sparcl.Renaming
 import qualified Language.Sparcl.Surface.Syntax as Surf
 import Language.Sparcl.Typing.TCMonad
@@ -123,7 +124,7 @@ runLoaderWith stdlib sp dl tc prims mc (Loader m) = do
 
 -- | The values implemented by the processor.
 primitiveValues :: M.Map Name Value
-primitiveValues = M.union externalValues effectHooks
+primitiveValues = M.unions [externalValues, effectHooks, memoryValues]
 
 -- | Implementations of the external values of the standard modules.
 externalValues :: M.Map Name Value
@@ -167,7 +168,7 @@ externalValues =
 
 -- | The external types of the standard modules.
 primitiveTypes :: S.Set Name
-primitiveTypes = S.fromList [nameTyInt, nameTyChar, nameTyRational]
+primitiveTypes = S.union (S.fromList [nameTyInt, nameTyChar, nameTyRational]) memoryTypes
 
 withImport :: ModuleInfo v -> Loader v r -> Loader v r
 withImport mo = local $ \lc ->

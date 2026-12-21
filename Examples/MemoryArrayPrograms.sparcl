@@ -1,0 +1,119 @@
+-- Programs on arrays of Base.Memory: reversal, and a map whose recursion
+-- branches with rcaseMFun.
+
+import Base.Memory
+
+sig fwd : (rev a -o rev b) -> a -> b
+def fwd h = case unlift h of (f, _) -> f end
+
+-- A case on rev values for an effect, by predicates on the scrutinee and on
+-- the result.
+
+sig caseFun : Bool # p -> &(y, y) # q -> y
+def caseFun b br =
+  case b of
+    True -> &0_2 br
+  | False -> &1_2 br
+  end
+
+sig constBool : Bool -> rev Bool
+def constBool True = rev True
+            | False = rev False
+
+sig deleteBool : Bool -> rev Bool -o rev ()
+def deleteBool True (rev True) = rev ()
+             | False (rev False) = rev ()
+
+sig rcaseMFun : {{PinnableEffectR m}} -> rev x -o &(rev x -o m y, rev x -o m y) -o (x -> Bool) -> (y -> Bool) -> m y
+def rcaseMFun {{_}} rx br ch as =
+  let rev* (rx, rb) <- pin rx (\x -> constBool (ch x)) in
+  bindR (pinE rb (\b -> caseFun b br rx)) (\(rev* (rb, ry)) ->
+  let rev* (ry, ()) <- pin ry (\y -> pureR (deleteBool (as y) rb)) in
+  pureR ry)
+
+-- reversal
+
+data Cmp = Lt | Eq | Gt
+
+sig compareInt : Int -> Int -> Cmp
+def compareInt i j =
+  case eqInt i j of
+    True -> Eq
+  | False -> case ltInt i j of True -> Lt | False -> Gt end
+  end
+
+-- Swaps the elements at i and j, where i < j.
+sig swapLt : Int -> Int -> rev (MArray a) -o MemR (MArray a)
+def swapLt i j a =
+  bindR (sliceAt j a) (\(rev* (s1, e2, s3)) ->
+  bindR (swapMArrayAt i e2 s1) (\(rev* (e2, s1)) ->
+  combineAt j (rev (s1, e2, s3))))
+
+sig swap2 : Int -> Int -> rev (MArray a) -o MemR (MArray a)
+def swap2 i j a =
+  case compareInt i j of
+    Eq -> pureR a
+  | Lt -> swapLt i j a
+  | Gt -> swapLt j i a
+  end
+
+sig reverseRange : Int -> Int -> rev (MArray a) -o MemR (MArray a)
+def reverseRange i j a =
+  case ltInt i j of
+    True -> bindR (swap2 i j a) (reverseRange (i + 1) (j - 1))
+  | False -> pureR a
+  end
+
+sig reverseAll : rev (MArray a) -o MemR (MArray a)
+def reverseAll a =
+  let rev* (l, a) <- lengthMArray a in
+  bindR (pinE l (\n -> reverseRange 0 (n - 1) a)) (\(rev* (l, a)) ->
+  pureR (checkLengthMArray l a))
+
+-- map
+
+sig isEmpty : (Int, MArray a) -> Bool
+def isEmpty (n, _) = eqInt n 0
+
+sig mapCons : (rev a -o MemR a) -> rev (Int, MArray a) -o MemR (Int, MArray a)
+def mapCons f (rev* (n, a)) =
+  bindR (sliceAt 0 a) (\(rev* (s1, e2, s3)) ->
+  bindR (mapMArray f s3) (\s3 ->
+  bindR (f e2) (\e2 ->
+  bindR (combineAt 0 (rev (s1, e2, s3))) (\a ->
+  pureR (rev (n, a))))))
+
+sig mapMArray : (rev a -o MemR a) -> rev (MArray a) -o MemR (MArray a)
+def mapMArray f a =
+  let rev* (n, a) <- lengthMArray a in
+  bindR (rcaseMFun (rev (n, a)) &(pureR, mapCons f) isEmpty isEmpty) (\(rev* (n, a)) ->
+  pureR (checkLengthMArray n a))
+
+-- runs
+
+sig onArray : (rev (MArray Int) -o MemR (MArray Int)) -> rev (IArray Int) -o MemR (IArray Int)
+def onArray k arr = bindR (thaw arr) (\a -> bindR (k a) freeze)
+
+sig incR : rev Int -o MemR Int
+def incR x = pureR (lift (\n -> n + 1) (\n -> n - 1) x)
+
+sig upTo : Int -> IArray Int
+def upTo n = fwd (generate eqInt n (\i -> i)) ()
+
+sig downFrom : Int -> IArray Int
+def downFrom n = fwd (generate eqInt n (\i -> n - 1 - i)) ()
+
+sig fromOne : Int -> IArray Int
+def fromOne n = fwd (generate eqInt n (\i -> i + 1)) ()
+
+def t1 = runMem (fwdMem (unliftE (onArray reverseAll)) (upTo 5))
+def t2 = runMem (bwdMem (unliftE (onArray reverseAll)) (upTo 4))
+def t3 = runMem (fwdMem (unliftE (onArray (mapMArray incR))) (upTo 4))
+def t4 = runMem (bwdMem (unliftE (onArray (mapMArray incR))) (fromOne 4))
+
+-- Expected values
+
+def t1' = downFrom 5
+def t2' = downFrom 4
+def t3' = fromOne 4
+def t4' = upTo 4

@@ -35,6 +35,7 @@ common deps
     prettyprinter-ansi-terminal ^>=1.1.2 || ^>=1.1.3,
     template-haskell >=2.13 && <2.24,
     time >=1.8 && <1.13,
+    vector ^>=0.13,
 
   ghc-options:
     -Wall
@@ -79,6 +80,7 @@ library
     Language.Sparcl.Exception
     Language.Sparcl.FreeTyVars
     Language.Sparcl.Literal
+    Language.Sparcl.MemoryImpl
     Language.Sparcl.Module
     Language.Sparcl.Multiplicity
     Language.Sparcl.Name

@@ -237,7 +237,7 @@ main = hspec $ do
   kindCheckSpec env
 
   describe "evaluator" $ do
-    forM_ ["./TestCases/RuntimeError1.sparcl", "./TestCases/RuntimeError2.sparcl"] $ \fp ->
+    forM_ ["./TestCases/RuntimeError" ++ show i ++ ".sparcl" | i <- [1 .. 4 :: Int]] $ \fp ->
       it ("should raise runtime error " ++ fp) $ do
         void (loadEval tc fp) `shouldThrow` runtimeError
 
@@ -285,6 +285,10 @@ main = hspec $ do
       , ("EffectLift.sparcl", "Main", tNames 6)
       , ("EffectRun.sparcl", "Main", tNames 12)
       , ("PinLevel.sparcl", "Main", tNames 2)
+      , ("MemoryRun.sparcl", "Main", tNames 9)
+      , ("MemoryArray.sparcl", "Main", tNames 10)
+      , ("MemoryArrayPrograms.sparcl", "Main", tNames 4)
+      , ("MemoryRef.sparcl", "Main", tNames 7)
       ]
       $ \(f, m, ns) ->
         loadEval tc ("./Examples" </> f) `before` checkExpected f m ns

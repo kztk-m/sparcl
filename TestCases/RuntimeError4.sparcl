@@ -1,0 +1,8 @@
+import Base.Memory
+
+sig sliceOutside : rev () -o MemR (MArray Int, Int, MArray Int)
+def sliceOutside u = bindR (newMArray eqInt 3 0 u) (sliceAt 3)
+
+-- Should cause a runtime error: the index is out of range.
+sig err : (MArray Int, Int, MArray Int)
+def err = runMem (fwdMem (unliftE sliceOutside) ())

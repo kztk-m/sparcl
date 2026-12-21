@@ -2,6 +2,9 @@
 --   declarations.
 module Language.Sparcl.EffectImpl (
   effectHooks,
+  applyV,
+  unPair,
+  unRes,
 ) where
 
 import qualified Data.Map as M

@@ -58,7 +58,7 @@ The loader matches the external declarations of a module with the processor's ta
 1. an external declaration without an entry in the tables is an error (`No built-in implementation of the external value: ...`, `No built-in external type: ...`);
 2. every entry of the tables belonging to a module must be declared in that module (`Module M must declare as external: ...`).
 
-So `external` can be used only in the standard modules, without a check of its own: the entries of the tables are all in `Base` (rule 1), and a user module named `Base` is rejected as a clash (see above).
+So `external` can be used only in the standard modules, without a check of its own: the entries of the tables are all in `Base` and `Base.Memory` (rule 1), and a user module of either name is rejected as a clash (see above).
 The error cases are `Nonexamples_Illtyped/ExternalValue.sparcl` and `Nonexamples_Illtyped/ExternalType.sparcl`.
 
 The type checker refers to some names of `Base` by their fully qualified names (`Base.Bool`, `Base.True`, `Base.Int`, `Base.EffectR`, ...), defined in `Name.hs`.
@@ -114,6 +114,14 @@ end
 
 `Base.Internal` has instances of the three classes for `Bij` itself, where `internalArr` is the identity; `Examples/EffectArrowBij.sparcl` evaluates some of their arrows.
 An effect declaration makes an effect over `rev` from instances of these classes; see `notes/Effect.md`.
+
+
+The standard module `Base.Memory`
+---------------------------------
+
+`Base.Memory` is the file `sparcl_stdlib/Base/Memory.sparcl`, imported explicitly.
+It provides the monad `Mem` over a hidden heap of mutable arrays and references, its reversible version `MemR`, and the operations on arrays and references; its external values are implemented in `MemoryImpl.hs`.
+See `notes/Memory.md`.
 
 
 Implementation

@@ -1,0 +1,46 @@
+-- References of Base.Memory.
+
+import Base.Memory
+
+sig newRefM : a -> Mem (Ref a)
+def newRefM = fwdMem (unliftE newRef)
+
+sig freeRefM : Ref a -> Mem a
+def freeRefM = fwdMem (unliftE freeRef)
+
+sig incRef : rev (Ref Int) -o MemR (Ref Int)
+def incRef = modifyRef (\x -> lift (\n -> n + 1) (\n -> n - 1) x)
+
+sig incTwice : rev Int -o MemR Int
+def incTwice x = bindR (newRef x) (\r -> bindR (incRef r) (\r -> bindR (incRef r) freeRef))
+
+sig swapVia : rev (Int, Int) -o MemR (Int, Int)
+def swapVia (rev* (x, y)) =
+  bindR (newRef x) (\r ->
+  bindR (swapRef y r) (\(rev* (x', r)) ->
+  bindR (freeRef r) (\y' -> pureR (rev (y', x')))))
+
+-- The function given to modifyRef uses a value pinned from another one.
+sig addFrom : rev (Int, Int) -o MemR (Int, Int)
+def addFrom (rev* (y, x)) =
+  bindR (newRef x) (\r ->
+  bindR (pinE y (\n -> modifyRef (\z -> lift (\m -> m + n) (\m -> m - n) z) r)) (\(rev* (y, r)) ->
+  bindR (freeRef r) (\x -> pureR (rev (y, x)))))
+
+def t1 = runMem (newRefM 1 >>= \r -> writeRef 5 r >>= \_ -> readRef r >>= \x -> freeRefM r >>= \y -> pure (x, y))
+def t2 = runMem (fwdMem (unliftE incTwice) 10)
+def t3 = runMem (bwdMem (unliftE incTwice) 12)
+def t4 = runMem (fwdMem (unliftE swapVia) (1, 2))
+def t5 = runMem (bwdMem (unliftE swapVia) (2, 1))
+def t6 = runMem (fwdMem (unliftE addFrom) (3, 10))
+def t7 = runMem (bwdMem (unliftE addFrom) (3, 13))
+
+-- Expected values
+
+def t1' = (5, 5)
+def t2' = 12
+def t3' = 10
+def t4' = (2, 1)
+def t5' = (1, 2)
+def t6' = (3, 13)
+def t7' = (3, 10)
