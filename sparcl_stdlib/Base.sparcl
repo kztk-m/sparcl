@@ -46,6 +46,32 @@ external sig eqRational : Rational -o Rational -o Bool
 external sig leRational : Rational -o Rational -o Bool
 external sig ltRational : Rational -o Rational -o Bool
 
+-- Functors and monads.
+
+class Functor f where
+  sig fmap : (a -> b) -> f a -> f b
+end
+
+class Applicative f extends Functor f where
+  sig pure : a -> f a
+  sig (<*>) : f (a -> b) -> f a -> f b
+  fixity <*> 4 left
+end
+
+class Monad m extends Applicative m where
+  sig bind : m a -> (a -> m b) -> m b
+end
+
+sig (<$>) : {{Functor f}} -> (a -> b) -> f a -> f b
+def (<$>) = fmap
+
+fixity <$> 4 left
+
+sig (>>=) : {{Monad m}} -> m a -> (a -> m b) -> m b
+def (>>=) = bind
+
+fixity >>= 1 left
+
 -- Effects over rev.
 
 class EffectR m where

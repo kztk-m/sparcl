@@ -273,6 +273,7 @@ main = hspec $ do
       , ("ClassMethodWithoutParam.sparcl", "Main", tNames 2)
       , ("ClassInstArgInList.sparcl", "Main", tNames 2)
       , ("ClassOutParam.sparcl", "Main", tNames 5)
+      , ("ClassMonad.sparcl", "Main", tNames 5)
       , ("HigherRankLetCase.sparcl", "Main", ["t6", "t7"])
       , ("KindSynonym.sparcl", "Main", ["t1"])
       , ("KindHigherKinded.sparcl", "Main", tNames 7)

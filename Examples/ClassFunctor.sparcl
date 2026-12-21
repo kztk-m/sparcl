@@ -6,37 +6,37 @@ data List a = Nil | Cons a (List a)
 data Tree a = Leaf | Node (Tree a) a (Tree a)
 data Either a b = Left a | Right b
 
-class Functor f where
-    sig fmap : (a -> b) -> f a -> f b
+class MyFunctor f where
+    sig myFmap : (a -> b) -> f a -> f b
 end
 
-instance Functor Maybe where
-    def fmap _ Nothing  = Nothing
-           | g (Just x) = Just (g x)
+instance MyFunctor Maybe where
+    def myFmap _ Nothing  = Nothing
+             | g (Just x) = Just (g x)
 end
 
-instance functorList : Functor List where
-    def fmap _ Nil         = Nil
-           | g (Cons x xs) = Cons (g x) (fmap g xs)
+instance functorList : MyFunctor List where
+    def myFmap _ Nil         = Nil
+             | g (Cons x xs) = Cons (g x) (myFmap g xs)
 end
 
-instance Functor Tree where
-    def fmap _ Leaf         = Leaf
-           | g (Node l x r) = Node (fmap g l) (g x) (fmap g r)
+instance MyFunctor Tree where
+    def myFmap _ Leaf         = Leaf
+             | g (Node l x r) = Node (myFmap g l) (g x) (myFmap g r)
 end
 
-instance Functor (Either e) where
-    def fmap _ (Left e)  = Left e
-           | g (Right x) = Right (g x)
+instance MyFunctor (Either e) where
+    def myFmap _ (Left e)  = Left e
+             | g (Right x) = Right (g x)
 end
 
-class Applicative f extends Functor f where
-    sig pure : a -> f a
+class MyApplicative f extends MyFunctor f where
+    sig myPure : a -> f a
     sig ap   : f (a -> b) -> f a -> f b
 end
 
-instance Applicative Maybe where
-    def pure = Just
+instance MyApplicative Maybe where
+    def myPure = Just
     def ap (Just g) (Just x) = Just (g x)
          | _        _        = Nothing
 end
@@ -45,21 +45,21 @@ sig append : List a -> List a -> List a
 def append Nil         ys = ys
          | (Cons x xs) ys = Cons x (append xs ys)
 
--- The Functor List field is filled by functorList.
-instance Applicative List where
-    def pure x = Cons x Nil
+-- The MyFunctor List field is filled by functorList.
+instance MyApplicative List where
+    def myPure x = Cons x Nil
     def ap Nil         _  = Nil
-         | (Cons g gs) xs = append (fmap g xs) (ap gs xs)
+         | (Cons g gs) xs = append (myFmap g xs) (ap gs xs)
 end
 
 -- Functions over any functor / applicative
 
-sig inc : {{Functor f}} -> f Int -> f Int
-def inc = fmap (\x -> x + 1)
+sig inc : {{MyFunctor f}} -> f Int -> f Int
+def inc = myFmap (\x -> x + 1)
 
--- fmap is available through the Functor superclass of Applicative.
-sig liftA2 : {{Applicative f}} -> (a -> b -> c) -> f a -> f b -> f c
-def liftA2 g x y = ap (fmap g x) y
+-- myFmap is available through the MyFunctor superclass of MyApplicative.
+sig liftA2 : {{MyApplicative f}} -> (a -> b -> c) -> f a -> f b -> f c
+def liftA2 g x y = ap (myFmap g x) y
 
 -- Test expressions
 

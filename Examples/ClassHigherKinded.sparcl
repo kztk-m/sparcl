@@ -25,13 +25,13 @@ end
 sig eqF : {{Eq (f a)}} -> f a -> f a -> Bool
 def eqF x y = eq x y
 
-class Functor (f : Type -> Type) where
-    sig fmap : (a -> b) -> f a -> f b
+class MyFunctor (f : Type -> Type) where
+    sig myFmap : (a -> b) -> f a -> f b
 end
 
-instance Functor Maybe where
-    def fmap _ Nothing  = Nothing
-           | g (Just x) = Just (g x)
+instance MyFunctor Maybe where
+    def myFmap _ Nothing  = Nothing
+             | g (Just x) = Just (g x)
 end
 
 class Size a where
@@ -39,7 +39,7 @@ class Size a where
 end
 
 -- an applied variable as the instance head
-instance {{Functor f}} -> Size (f Int) where
+instance {{MyFunctor f}} -> Size (f Int) where
     def size _ = 7
 end
 
