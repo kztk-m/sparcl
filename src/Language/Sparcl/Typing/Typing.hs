@@ -1274,7 +1274,7 @@ inferTopDecls ::
   Decls 'Renaming (LDecl 'Renaming)
   -> [Loc (Name, [S.TyBinder 'Renaming], [Loc (CDecl 'Renaming)])]
   -> [Loc (Name, [S.TyBinder 'Renaming], LTy 'Renaming)]
-  -> [Loc (Name, [S.TyBinder 'Renaming], [LTy 'Renaming], [Loc (Name, LTy 'Renaming)], [LDecl 'Renaming])] -- classes
+  -> [Loc (Name, [S.TyBinder 'Renaming], [ParamMode], [LTy 'Renaming], [Loc (Name, LTy 'Renaming)], [LDecl 'Renaming])] -- classes
   -> [Loc (Name, LTy 'Renaming, [LDecl 'Renaming])] -- instances
   -> [Loc (Name, [S.TyBinder 'Renaming], [LTy 'Renaming], LTy 'Renaming, [LExp 'Renaming])] -- effects
   -> [Loc (Name, LTy 'Renaming)] -- external values
@@ -1297,7 +1297,7 @@ inferTopDecls decls dataDecls typeDecls classDecls instDecls0 effectDecls extern
     inferTyDeclKinds $
       [TDData l n bs cds | Loc l (n, bs, cds) <- dataDecls]
         ++ [TDSyn l n bs t | Loc l (n, bs, t) <- typeDecls]
-        ++ [TDClass l c bs sups sigs | Loc l (c, bs, sups, sigs, _) <- classDecls]
+        ++ [TDClass l c bs sups sigs | Loc l (c, bs, _, sups, sigs, _) <- classDecls]
         ++ [TDEffect l r bs hs t | Loc l (r, bs, hs, t, _) <- effectDecls]
 
   let synTable = M.fromList [(n, (vs, t)) | TKSyn n vs t <- declsK]
@@ -1313,12 +1313,14 @@ inferTopDecls decls dataDecls typeDecls classDecls instDecls0 effectDecls extern
     withCons (M.toList ctypeTable) $ do
       -- classes
       let classesK = [(c, vs, sups, sigs) | TKClass c vs sups sigs <- declsK]
-          defaultsOf c = [n | Loc _ (c', _, _, _, defs) <- classDecls, c' == c, Loc _ (DDef n _) <- defs]
+          defaultsOf c = [n | Loc _ (c', _, _, _, _, defs) <- classDecls, c' == c, Loc _ (DDef n _) <- defs]
+          outParamsOf c = [i | Loc _ (c', _, ms, _, _, _) <- classDecls, c' == c, (i, OutParam) <- zip [0 ..] ms]
           classTable =
             M.fromList
               [ ( c
                 , ClassInfo
                     { ciParams = vs
+                    , ciOutParams = outParamsOf c
                     , ciSupers = map snd sups
                     , ciMethods = [(m, t) | (m, _, t) <- sigs]
                     , ciDefaults = defaultsOf c
@@ -1352,6 +1354,7 @@ inferTopDecls decls dataDecls typeDecls classDecls instDecls0 effectDecls extern
             checkClassTypes ty
             checkClassApp hd
             checkInstVars ty hd
+            checkOutParamVars hd
           pure $ case hd of
             TyCon c _ -> Just (d, (x, ty), c)
             _ -> Nothing
@@ -1377,6 +1380,12 @@ inferTopDecls decls dataDecls typeDecls classDecls instDecls0 effectDecls extern
                 (M.fromListWith M.union [(teClass e, M.singleton (teName e) (teType e)) | e <- effectInsts])
                 instTable
 
+        -- the generated instances first, so that an overlap is reported at a declared one
+        imported <- asks tcInstEnv
+        checkOverlaps imported $
+          [(teName e, teType e, NoLoc, teClass e) | e <- effectInsts]
+            ++ [(x, ty, l, c) | (Loc l _, (x, ty), c) <- insts]
+
         withClassesAndInstances M.empty allInstTable $
           withVars (methodTys ++ instTys ++ effectInstTys ++ externalTys) $ do
             -- superclass instances
@@ -1389,7 +1398,7 @@ inferTopDecls decls dataDecls typeDecls classDecls instDecls0 effectDecls extern
             -- default methods and instance bodies
             (typedDefaults, typedInsts) <- withVars nts $ do
               typedDefaults <- fmap concat $
-                forM classDecls $ \(Loc _ (c, _, _, _, defs)) ->
+                forM classDecls $ \(Loc _ (c, _, _, _, _, defs)) ->
                   forM [(l, m, pcs) | Loc l (DDef m pcs) <- defs] $ \(l, m, pcs) -> do
                     let polyTy = fromMaybe (cannotHappen $ text "No method type for" <+> ppr m) (lookup m methodTys)
                     pcs' <- checkSigDef l m polyTy pcs
@@ -1494,6 +1503,35 @@ inferTopDecls decls dataDecls typeDecls classDecls instDecls0 effectDecls extern
             reportError $
               InstVarNotInHead v hd
       _ -> pure ()
+
+    checkOutParamVars hd = case hd of
+      TyCon c ts -> do
+        cenv <- asks tcClassEnv
+        let (ins, outs) = splitClassArgs cenv c ts
+            inVars = concatMap freeTyVars ins :: [TyVar]
+        forM_ (nub (concatMap freeTyVars outs)) $ \v ->
+          unless (v `elem` inVars) $
+            reportError $
+              OutParamVarNotInInputs v hd
+      _ -> pure ()
+
+    -- Instances of a class with output parameters must not overlap: search
+    -- commits to the instance matching the other arguments.
+    checkOverlaps imported own =
+      forM_ (zip [0 :: Int ..] own) $ \(i, (x, ty, l, c)) -> do
+        hd <- instHead ty
+        cenv <- asks tcClassEnv
+        case hd of
+          TyCon _ ts | not (null (snd (splitClassArgs cenv c ts))) -> do
+            let others =
+                  [(y, t) | (j, (y, t, _, c')) <- zip [0 ..] own, j < i, c' == c]
+                    ++ maybe [] M.toList (M.lookup c imported)
+            ys <- filterM (\(_, t) -> instancesOverlap ty t) others
+            unless (null ys) $
+              atLoc l $
+                reportError $
+                  OverlappingInstances hd (x : map fst ys)
+          _ -> pure ()
 
 -- | The type and the Core form of a constructor of data type @n@ with parameters @vs@.
 conTyOf :: Name -> [TyVar] -> ConK -> TC (Name, ConTy, (Name, [Name], [TyConstraint], [Ty]))

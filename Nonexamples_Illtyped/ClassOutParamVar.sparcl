@@ -1,0 +1,13 @@
+-- It is intentional that this program causes a type error.
+-- The output parameter of the instance mentions b, which Pair a does not
+-- determine.
+
+data Pair a = Pair a a
+
+class Container f (out e) where
+    sig size : f -> e -> Int
+end
+
+instance Container (Pair a) b where
+    def size _ _ = 2
+end

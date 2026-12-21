@@ -729,10 +729,17 @@ classDecl :: (Monad m) => P m (Loc (TopDecl 'Parsing))
 classDecl = loc $ do
   void $ keyword "class"
   c <- L.lexeme sp conName
-  bs <- P.many tyBinder
+  bs <- P.many classBinder
   sups <- fromMaybe [] <$> P.optional (keyword "extends" *> appTy `P.sepBy1` comma)
-  d <- whereClauseWith (introForAllExcept (map tyBinderName bs))
+  d <- whereClauseWith (introForAllExcept (map (tyBinderName . snd) bs))
   return $ DClass c bs sups d
+  where
+    classBinder = P.try (parens outBinder) <|> ((InParam,) <$> tyBinder)
+    outBinder = do
+      void $ keyword "out"
+      x <- L.lexeme sp varName
+      mk <- P.optional (symbol ":" *> kindExpr)
+      return (OutParam, TyBinder x mk)
 
 -- effect {{H1}} -> ... -> {{Hk}} -> R a1 ... an via T [using e1, ..., em]
 effectDecl :: (Monad m) => P m (Loc (TopDecl 'Parsing))

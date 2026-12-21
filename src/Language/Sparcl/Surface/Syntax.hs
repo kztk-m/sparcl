@@ -13,6 +13,7 @@ module Language.Sparcl.Surface.Syntax (
   Ty (..),
   TConstraint (..),
   TyBinder (..),
+  ParamMode (..),
   tyBinderName,
   stripTParens,
   LPat,
@@ -91,6 +92,10 @@ data TyBinder p = TyBinder !(XTId p) !(Maybe (LTy p))
 
 tyBinderName :: TyBinder p -> XTId p
 tyBinderName (TyBinder x _) = x
+
+-- | Whether a class parameter is an output parameter, written @(out x)@.
+data ParamMode = InParam | OutParam
+  deriving (Eq, Show)
 
 -- TODO: Maybe, we should add Eq or Ord later.
 data TConstraint p
@@ -506,7 +511,7 @@ data TopDecl p
   = DDecl !(Decl p)
   | DData !Linkage !(XTId p) ![TyBinder p] ![Loc (CDecl p)] -- data type declaration
   | DType !(XTId p) ![TyBinder p] !(LTy p)
-  | DClass !(XTId p) ![TyBinder p] ![LTy p] !(Decls p (LDecl p)) -- class C a1 ... an extends S1, ..., Sm where ... end
+  | DClass !(XTId p) ![(ParamMode, TyBinder p)] ![LTy p] !(Decls p (LDecl p)) -- class C a1 ... an extends S1, ..., Sm where ... end
   | DInst !(Maybe (XId p)) !(LTy p) !(Decls p (LDecl p)) -- instance [x :] {{S1}} -> ... -> C t1 ... tn where ... end
   | DEffect ![LTy p] !(XTId p) ![TyBinder p] !(LTy p) ![LExp p] -- effect {{H1}} -> ... -> R a1 ... an via T [using e1, ..., ek]
 
@@ -542,9 +547,12 @@ instance (AllPretty p) => Pretty (TopDecl p) where
       D.<+> D.align (ppr ty)
   ppr (DDecl d) = ppr d
   ppr (DClass c xs sups ws) =
-    D.hsep ([D.text "class", ppr c] ++ map ppr xs ++ pprSups sups)
+    D.hsep ([D.text "class", ppr c] ++ map pprParam xs ++ pprSups sups)
       D.<> pprClassBody ws
     where
+      pprParam (InParam, b) = ppr b
+      pprParam (OutParam, TyBinder x Nothing) = D.parens (D.text "out" D.<+> ppr x)
+      pprParam (OutParam, TyBinder x (Just k)) = D.parens (D.text "out" D.<+> ppr x D.<+> D.text ":" D.<+> ppr k)
       pprSups [] = []
       pprSups ts = [D.text "extends", D.align $ D.hsep $ D.punctuate D.comma $ map ppr ts]
   ppr (DInst x ty ws) =

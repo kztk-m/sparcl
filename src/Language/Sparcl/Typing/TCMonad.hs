@@ -81,6 +81,8 @@ data ErrorDetail
   | InstPatNeedsAnnotation
   | NotAClass !Ty
   | InstVarNotInHead !TyVar !Ty -- variable, instance head
+  | OutParamVarNotInInputs !TyVar !Ty -- variable, instance head
+  | OverlappingInstances !Ty ![Name] -- instance head, instances
   | NotAMethod !Name !Name -- instance, definition
   | MissingMethod !Name !Name -- instance, method
   | -- Kinds
@@ -262,6 +264,16 @@ instance Pretty TypeError where
             D.text "Not a class:" <+> D.align (ppr ty)
           go (InstVarNotInHead x hd) =
             D.hsep [D.text "Type variable", ppr x, D.text "does not occur in the instance head", D.align (ppr hd)]
+          go (OutParamVarNotInInputs x hd) =
+            D.vcat
+              [ D.hsep [D.text "Type variable", ppr x, D.text "of an output parameter of the instance head", D.align (ppr hd)]
+              , D.text "does not occur in its other arguments, which determine the output parameters."
+              ]
+          go (OverlappingInstances hd ns) =
+            D.nest 2 $
+              D.vcat $
+                (D.text "Instances for a class with output parameters overlap at" <+> D.align (ppr hd) <> D.text ":")
+                  : map ppr ns
           go (KindMismatch t expected actual) =
             D.text "Kinds do not match:"
               <+> D.align (ppr t)
@@ -330,17 +342,18 @@ type ConEnv = Map Name ConTy
 
 data ClassInfo = ClassInfo
   { ciParams :: ![TyVar]
+  , ciOutParams :: ![Int] -- positions of the output parameters
   , ciSupers :: ![Ty]
   , ciMethods :: ![(Name, Ty)]
   , ciDefaults :: ![Name] -- methods with a default implementation
   }
 
 instance Pretty ClassInfo where
-  ppr (ClassInfo ps sups ms ds) =
+  ppr (ClassInfo ps os sups ms ds) =
     D.braces $
       D.align $
         D.vsep
-          [ D.text "params:" <+> D.hsep (map ppr ps)
+          [ D.text "params:" <+> D.hsep [if i `elem` os then D.parens (D.text "out" <+> ppr p) else ppr p | (i, p) <- zip [0 ..] ps]
           , D.text "supers:" <+> D.hsep (D.punctuate D.comma (map ppr sups))
           , D.text "methods:" <+> D.align (D.vsep [ppr m <+> D.colon <+> ppr t | (m, t) <- ms])
           , D.text "defaults:" <+> D.hsep (map ppr ds)

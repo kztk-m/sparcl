@@ -579,7 +579,8 @@ renameTopDecls currentModule (Decls _ topdecls) = do
     declList (Decls _ ds)  = ds
     declList (HDecls v _) = absurd v
 
-    renameClassDecl (loc, c, bs, sups, cds) = do
+    renameClassDecl (loc, c, mbs, sups, cds) = do
+      let (modes, bs) = unzip mbs
       let xs  = binderBases bs
       let xs' = zipWith Alpha [0..] xs
       bs' <- renameTyBinders bs xs'
@@ -604,7 +605,7 @@ renameTopDecls currentModule (Decls _ topdecls) = do
         (pcs', _) <- renameDefClauses 0 M.empty l n pcs
         return $ Loc l (DDef (toOrig n) pcs')
 
-      return $ Loc loc (toOrig c, bs', sups', sigs', dms')
+      return $ Loc loc (toOrig c, bs', modes, sups', sigs', dms')
 
     renameInstDecl (loc, n, ty, ids) = do
       ty' <- renameTy 0 M.empty ty
@@ -639,8 +640,9 @@ renameTopDecls currentModule (Decls _ topdecls) = do
 -- | Renamed effect declaration.
 type EffectDeclR = (Name, [TyBinder 'Renaming], [LTy 'Renaming], LTy 'Renaming, [LExp 'Renaming])
 
--- | Renamed class: name, parameters, superclasses, method sigs, default methods.
-type ClassDeclR = (Name, [TyBinder 'Renaming], [LTy 'Renaming], [Loc (Name, LTy 'Renaming)], [LDecl 'Renaming])
+-- | Renamed class: name, parameters, their modes, superclasses, method sigs,
+--   default methods.
+type ClassDeclR = (Name, [TyBinder 'Renaming], [ParamMode], [LTy 'Renaming], [Loc (Name, LTy 'Renaming)], [LDecl 'Renaming])
 
 binderBases :: [TyBinder 'Parsing] -> [NameBase]
 binderBases = map (unBare . tyBinderName)
