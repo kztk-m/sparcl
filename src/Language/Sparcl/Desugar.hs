@@ -123,6 +123,7 @@ desugarExp (Loc _ expr) = go expr
     go (S.Let1 p1 e1 e2) = go (S.App (noLoc (S.Abs [p1] e2)) (S.ExplicitArg e1))
     go (S.Parens e) = desugarExp e
     go (S.Op v _ _ _) = absurd v
+    go (S.Do v _ _ _) = absurd v
     go S.Unlift =
       withNewName $ \x ->
         return $ C.Abs x (C.Unlift (C.Var x))

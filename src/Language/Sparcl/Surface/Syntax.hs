@@ -24,6 +24,8 @@ module Language.Sparcl.Surface.Syntax (
   argExp,
   mapArg,
   XOp,
+  XDo,
+  DoKind (..),
   XHole,
   XPREVStar,
   Clause (..),
@@ -252,6 +254,15 @@ type family XOp (p :: Pass) where
   XOp 'Renaming = ()
   XOp 'TypeCheck = Void
 
+-- | Tag of @Do@, which the renamer expands.
+type family XDo (p :: Pass) where
+  XDo 'Parsing = ()
+  XDo 'Renaming = Void
+  XDo 'TypeCheck = Void
+
+-- | @do@ (by @bind@ of @Monad@) or @doR@ (by @bindR@ of @EffectR@).
+data DoKind = DoMonad | DoEffectR
+
 -- | Tag of @InstHole@.
 type family XHole (p :: Pass) where
   XHole 'Parsing = Void
@@ -294,6 +305,7 @@ data Exp p
   | Parens !(LExp p) -- for operators
   | Op (XOp p) !(XId p) !(LExp p) !(LExp p)
   | RDO ![(LPat p, LExp p)] !(LExp p)
+  | Do (XDo p) !DoKind ![(Maybe (LPat p), LExp p)] !(LExp p) -- do s1; ...; sn in e, where si is p <- e or e
   | Unlift
   | RCon !(XId p)
   | RPin
@@ -361,6 +373,14 @@ instance (AllPretty p) => Pretty (Exp p) where
           ( D.vcat (map (\(x, e) -> ppr x <+> text "<-" <+> ppr e) as)
               <> D.line
               <> text "before" <+> ppr r
+          )
+  pprPrec k (Do _ dk ss r) =
+    parensIf (k > 0) $
+      D.text (case dk of DoMonad -> "do"; DoEffectR -> "doR")
+        <+> D.align
+          ( D.vcat (map (\(mp, e) -> maybe mempty (\p -> ppr p <+> text "<- ") mp <> ppr e <> D.semi) ss)
+              <> D.line
+              <> text "in" <+> ppr r
           )
   pprPrec _ RPin = text "pin"
 

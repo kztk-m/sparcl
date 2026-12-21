@@ -1,0 +1,12 @@
+-- It is intentional that this program causes a type error.
+-- A statement of doR without a binding must have type m ().
+
+import Base.Internal
+
+effect RB via Bij
+
+sig addRB : Int -> rev Int -o RB Int
+def addRB n = liftE (Bij (\x -> x + n) (\y -> y - n))
+
+sig f : rev Int -o RB ()
+def f x = doR addRB 1 x; in pureR (rev ())

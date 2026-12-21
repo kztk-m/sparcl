@@ -219,6 +219,10 @@ nameBindR = nameInBase (User "bindR")
 nameInvertE = nameInBase (User "invertE")
 namePinE = nameInBase (User "pinE")
 
+-- | The bind of Monad, which do uses.
+nameBind :: Name
+nameBind = nameInBase (User "bind")
+
 -- | The class relating an effect to its arrow, and its methods.
 nameClassLiftableEffectR, nameLiftE, nameUnliftE :: Name
 nameClassLiftableEffectR = nameInBase (User "LiftableEffectR")

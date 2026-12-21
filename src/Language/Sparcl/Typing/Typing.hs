@@ -886,6 +886,7 @@ checkTy lexp@(Loc loc expr) expectedTy = do
       let (hd, args) = flattenSpine (Loc loc e)
       in  checkSpine hd args expectedTy
     go (InstHole v _ _) = absurd v
+    go (Do v _ _ _) = absurd v
     go (Let1 p e1 e2) = do
       patMult <- ty2mult =<< newMetaMult
       (e1', ty1, umap1) <- inferTyExpandM e1 patMult

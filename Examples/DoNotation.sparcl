@@ -1,0 +1,129 @@
+-- do (by bind of Monad) and doR (by bindR of EffectR).
+
+import Base.Internal
+import Base.Memory
+
+data Maybe a = Nothing | Just a
+
+instance Functor Maybe where
+    def fmap _ Nothing = Nothing
+           | f (Just x) = Just (f x)
+end
+
+instance Applicative Maybe where
+    def pure x = Just x
+    def (<*>) (Just f) (Just x) = Just (f x)
+            | _ _ = Nothing
+end
+
+instance Monad Maybe where
+    def bind Nothing _ = Nothing
+           | (Just x) k = k x
+end
+
+sig safeDiv : Int -> Int -> Maybe Int
+def safeDiv n m = case eqInt m 0 of
+    True -> Nothing
+  | False -> Just (n - m)
+  end
+
+-- do: binding, a pattern, and a statement whose value is dropped
+sig twoSteps : Int -> Maybe (Int, Int)
+def twoSteps n = do x <- safeDiv n 2; y <- safeDiv x 3 in pure (x, y)
+
+sig pairs : Maybe (Int, Int)
+def pairs = do (a, b) <- Just (1, 2); Just 5; in pure (b, a)
+
+sig failing : Maybe Int
+def failing = do x <- safeDiv 4 0 in pure (x + 1)
+
+sig emptyDo : Maybe Int
+def emptyDo = do in Just 7
+
+-- do in Mem
+sig refTwice : Int -> Mem Int
+def refTwice n =
+  do r <- fwdMem (unliftE newRef) n;
+     writeRef (n + 1) r;
+     x <- readRef r;
+     _ <- fwdMem (unliftE freeRef) r
+  in pure x
+
+-- doR: binding rev variables, rev* patterns, and statements of type m ()
+effect RB via Bij
+
+sig addRB : Int -> rev Int -o RB Int
+def addRB n = liftE (Bij (\x -> x + n) (\y -> y - n))
+
+sig incPair : rev (Int, Int) -o RB (Int, Int)
+def incPair p =
+  doR rev* (x, y) <- pureR p;
+      x <- addRB 1 x;
+      y <- addRB 2 y
+  in pureR (rev (y, x))
+
+sig dropUnit : rev ((), Int) -o RB Int
+def dropUnit (rev* (u, x)) = doR pureR u; in addRB 3 x
+
+sig fwdB : Bij a b -> a -> b
+def fwdB (Bij f _) = f
+
+sig bwdB : Bij a b -> b -> a
+def bwdB (Bij _ g) = g
+
+-- bind, pure, bindR and pureR written in statements and results, and nested
+sig mixed : Maybe (Int, Int)
+def mixed =
+  do x <- bind (Just 1) (\a -> pure (a + 1));
+     y <- pure (x * 10);
+     bind (Just ()) (\_ -> Just ())
+  in bind (pure (x + y)) (\z -> do w <- Just z in pure (w, x))
+
+sig mixedOp : Maybe Int
+def mixedOp = do x <- Just 3 >>= (\a -> pure (a + 1)) in (\k -> bind (Just x) k) (\b -> pure (b * 2))
+
+sig mixedR : rev (Int, Int) -o RB (Int, Int)
+def mixedR (rev* (x, y)) =
+  doR x <- bindR (addRB 1 x) (\a -> pureR a);
+      y <- pureR y;
+      pureR (rev ())
+  in bindR (addRB 10 x) (\x' -> doR y' <- addRB 100 y in pureR (rev (x', y')))
+
+-- doR in MemR
+sig incRefR : rev Int -o MemR Int
+def incRefR x =
+  doR r <- newRef x;
+      r <- modifyRef (\v -> lift (\n -> n + 1) (\n -> n - 1) v) r
+  in freeRef r
+
+def t1 = twoSteps 10
+def t2 = pairs
+def t3 = failing
+def t4 = emptyDo
+def t5 = runMem (refTwice 4)
+def t6 = fwdB (unliftE incPair) (1, 10)
+def t7 = bwdB (unliftE incPair) (12, 2)
+def t8 = fwdB (unliftE dropUnit) ((), 4)
+def t9 = runMem (fwdMem (unliftE incRefR) 5)
+def t10 = runMem (bwdMem (unliftE incRefR) 6)
+def t11 = mixed
+def t12 = mixedOp
+def t13 = fwdB (unliftE mixedR) (1, 2)
+def t14 = bwdB (unliftE mixedR) (12, 102)
+
+-- Expected values
+
+def t1' = Just (8, 5)
+def t2' = Just (2, 1)
+def t3' = Nothing
+def t4' = Just 7
+def t5' = 5
+def t6' = (12, 2)
+def t7' = (1, 10)
+def t8' = 7
+def t9' = 6
+def t10' = 5
+def t11' = Just (22, 2)
+def t12' = Just 8
+def t13' = (12, 102)
+def t14' = (1, 2)

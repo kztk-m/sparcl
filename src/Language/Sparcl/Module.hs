@@ -201,7 +201,7 @@ restrictNames ns mi =
         ModuleContext
           { mcNameTable = M.mapMaybe conv (mcNameTable mc)
           , mcOpTable = restrict (mcOpTable mc)
-          , mcTypeTable = M.restrictKeys (mcTypeTable mc) (S.union ns' reachableTyNames)
+          , mcTypeTable = M.filterWithKey (\n _ -> S.member n (S.union ns' reachableTyNames) || isImplicitValueName (mcClassTable mc) (mcInstTable mc) n) (mcTypeTable mc)
           , mcConTable = restrict (mcConTable mc)
           , mcSynTable = restrict (mcSynTable mc)
           , mcValueTable = M.filterWithKey (\n _ -> S.member n ns' || isImplicitValueName (mcClassTable mc) (mcInstTable mc) n) (mcValueTable mc)

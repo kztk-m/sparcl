@@ -201,6 +201,8 @@ renameExp level localnames (Loc loc expr) = first (Loc loc) <$> go expr
       (as', er', fvs) <- goAs level localnames as er
       return (RDO as' er', fvs)
 
+    go (Do () k ss e0) = first unLoc <$> renameExp level localnames (expandDo k ss e0)
+
     goAs :: DBLevel -> LocalNames -> [(LPat 'Parsing, LExp 'Parsing)] -> LExp 'Parsing
             -> Renaming ([(LPat 'Renaming, LExp 'Renaming)] , LExp 'Renaming, FreeVars)
     goAs lv lns [] er = do
@@ -282,6 +284,27 @@ rearrangeOp loc level localnames op exp1 exp2 = do
       opExp l opName e1 e2 = Loc l (Op () opName e1 e2)
 
 
+
+-- | Expands do into bind of Monad, and doR into bindR of EffectR. A statement
+--   e is bound to _ in do, and to rev* () in doR.
+expandDo :: DoKind -> [(Maybe (LPat 'Parsing), LExp 'Parsing)] -> LExp 'Parsing -> LExp 'Parsing
+expandDo k ss e0 = foldr stmt e0 ss
+  where
+    stmt (mp, e) rest =
+      let l = location e <> location rest
+          p = case mp of
+            Just p' -> p'
+            Nothing -> discard (location e)
+          bindE = Loc (location e) (Var (BuiltIn bindName))
+      in  Loc l $ App (Loc l (App bindE (ExplicitArg e))) (ExplicitArg (Loc l (Abs [p] rest)))
+
+    bindName = case k of
+      DoMonad -> nameBind
+      DoEffectR -> nameBindR
+
+    discard l = case k of
+      DoMonad -> Loc l (PWild ())
+      DoEffectR -> Loc l (PREVStar () (Loc l (PCon (BuiltIn nameUnit) [])))
 
 renameAlt :: DBLevel -> LocalNames -> (LPat 'Parsing, Clause 'Parsing)
              -> Renaming ((LPat 'Renaming, Clause 'Renaming), FreeVars)

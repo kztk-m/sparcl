@@ -558,7 +558,16 @@ funExpr =
               e <- expr
               return $ Loc (startLoc <> location e) $ RDO as e
           )
+      <|> ( do
+              k <- (DoEffectR <$ keyword "doR") <|> (DoMonad <$ keyword "do")
+              ss <- doStatement `P.sepEndBy` semicolon
+              void $ keyword "in"
+              e <- expr
+              return $ Loc (startLoc <> location e) $ Do () k ss e
+          )
       <|> appExpr
+  where
+    doStatement = P.try ((\(p, e) -> (Just p, e)) <$> assignment) <|> ((Nothing,) <$> expr)
 
 appExpr :: (Monad m) => P m (LExp 'Parsing)
 appExpr =
