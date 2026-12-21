@@ -63,6 +63,12 @@ class PinnableEffectR m extends EffectR m where
   sig pinE : rev a -o (a -> m b) -o m (a, b)
 end
 
+-- The arrow arr of an effect m.
+class LiftableEffectR m (out arr) extends EffectR m where
+  sig liftE : arr a b -> rev a -o m b
+  sig unliftE : (rev a -o m b) -> arr a b
+end
+
 instance EffectR rev where
   def pureR x = x
   def bindR x k = k x

@@ -281,6 +281,8 @@ main = hspec $ do
       , ("RevStar.sparcl", "Main", tNames 24)
       , ("RevStarModB.sparcl", "Examples.RevStarModB", tNames 5)
       , ("EffectArrowBij.sparcl", "Main", tNames 6)
+      , ("EffectLift.sparcl", "Main", tNames 6)
+      , ("EffectRun.sparcl", "Main", tNames 12)
       , ("PinLevel.sparcl", "Main", tNames 2)
       ]
       $ \(f, m, ns) ->

@@ -1,0 +1,63 @@
+-- Computations of an effect declared via pairs of functions (Bij of
+-- Base.Internal), run forward and backward through unliftE.
+
+import Base.Internal
+
+sig fwdB : Bij a b -> a -> b
+def fwdB (Bij f _) = f
+
+sig bwdB : Bij a b -> b -> a
+def bwdB (Bij _ g) = g
+
+effect RB via Bij
+
+sig addRB : Int -> rev Int -o RB Int
+def addRB n = liftE (Bij (\x -> x + n) (\y -> y - n))
+
+-- pureR and unpairE
+sig swapRB : rev (a, b) -o RB (b, a)
+def swapRB (rev* (x, y)) = pureR (rev (y, x))
+
+-- bindR
+sig incFst : rev (Int, a) -o RB (Int, a)
+def incFst (rev* (x, y)) = bindR (addRB 1 x) (\x' -> pureR (rev (x', y)))
+
+-- ununitE
+sig dropUnit : rev ((), a) -o RB a
+def dropUnit (rev* ((), x)) = pureR x
+
+-- invertE
+sig decRB : rev Int -o RB Int
+def decRB = invertE (addRB 1)
+
+-- pinE
+sig addFst : rev (Int, Int) -o RB (Int, Int)
+def addFst (rev* (s, x)) = pinE s (\n -> addRB n x)
+
+def t1 = fwdB (unliftE (addRB 1)) 10
+def t2 = bwdB (unliftE (addRB 1)) 11
+def t3 = fwdB (unliftE swapRB) (1, True)
+def t4 = bwdB (unliftE swapRB) (True, 1)
+def t5 = fwdB (unliftE incFst) (1, True)
+def t6 = bwdB (unliftE incFst) (2, True)
+def t7 = fwdB (unliftE dropUnit) ((), 5)
+def t8 = bwdB (unliftE dropUnit) 5
+def t9 = fwdB (unliftE decRB) 10
+def t10 = bwdB (unliftE decRB) 9
+def t11 = fwdB (unliftE addFst) (3, 4)
+def t12 = bwdB (unliftE addFst) (3, 7)
+
+-- Expected values
+
+def t1' = 11
+def t2' = 10
+def t3' = (True, 1)
+def t4' = (1, True)
+def t5' = (2, True)
+def t6' = (1, True)
+def t7' = 5
+def t8' = ((), 5)
+def t9' = 9
+def t10' = 10
+def t11' = (3, 7)
+def t12' = (3, 4)

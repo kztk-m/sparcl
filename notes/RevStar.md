@@ -63,6 +63,7 @@ end
 ```
 
 For `m = rev`, `invertE` inverts an invertible function and `pinE` is `pin`; `Base` declares these instances.
+A third subclass, `LiftableEffectR`, relates an effect to the arrow implementing it (see `notes/Effect.md`).
 
 
 Syntax

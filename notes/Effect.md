@@ -4,9 +4,10 @@ Effect Declarations in Sparcl
 Author: Claude (Anthropic)
 
 This note describes effect declarations (branch `rev-extension`).
-An effect declaration introduces a new effect over `rev`: a type constructor `R` together with instances of the class `EffectR` of `Base` and, when possible, of its subclasses `InvertibleEffectR` and `PinnableEffectR` (see `notes/RevStar.md`).
+An effect declaration introduces a new effect over `rev`: a type constructor `R` together with instances of the class `EffectR` of `Base`, of its subclass `LiftableEffectR` and, when possible, of its subclasses `InvertibleEffectR` and `PinnableEffectR` (see `notes/RevStar.md`).
 The instances are implemented by an arrow over the contents of `rev`, an instance of the classes of the standard module `Base.Internal` (see `notes/Stdlib.md`).
-The examples are taken from `Examples/EffectDecl.sparcl` and `Examples/EffectInstances.sparcl`, which are type-checked by the test suite.
+Through `LiftableEffectR`, a computation of the effect is turned into such an arrow, and so is run.
+The examples are taken from `Examples/EffectDecl.sparcl` and `Examples/EffectInstances.sparcl`, which are type-checked by the test suite, and from `Examples/EffectRun.sparcl` and `Examples/EffectLift.sparcl`, which are also evaluated.
 
 
 Overview
@@ -40,7 +41,16 @@ sig swapRB : rev (a, b) -o RB (b, a)
 def swapRB (rev* (x, y)) = pureR (rev (y, x))
 ```
 
-Since `Base.Internal` also has instances of `InternalInvertibleArrowR Bij` and `InternalPinnableArrowR Bij`, the declaration also introduces instances of `InvertibleEffectR RB` and `PinnableEffectR RB`.
+The declaration also introduces an instance of `LiftableEffectR RB Bij`, whose method `unliftE` turns a function of type `rev a -o RB b` into an arrow of type `Bij a b`, which runs it in both directions:
+
+```
+sig fwdB : Bij a b -> a -> b
+def fwdB (Bij f _) = f
+
+def t = fwdB (unliftE swapRB) (1, True)    -- (True, 1)
+```
+
+Since `Base.Internal` also has instances of `InternalInvertibleArrowR Bij` and `InternalPinnableArrowR Bij`, the declaration also introduces instances of `InvertibleEffectR RB` and `PinnableEffectR RB` (`Examples/EffectRun.sparcl`).
 A module can implement the arrow classes for a type of its own in the same way (`MyBij` in `Examples/EffectInstances.sparcl`).
 
 
@@ -85,10 +95,11 @@ For the effect `R x1 ... xn` implemented by `T`, the declaration generates the i
 | Instance | Implemented by an instance of |
 | --- | --- |
 | `EffectR (R x1 ... xn)` | `InternalArrowR T` |
+| `LiftableEffectR (R x1 ... xn) T` | `InternalArrowR T` |
 | `InvertibleEffectR (R x1 ... xn)` | `InternalInvertibleArrowR T` |
 | `PinnableEffectR (R x1 ... xn)` | `InternalPinnableArrowR T` |
 
-each of type `forall x1 ... xn. {{C1}} -> ... -> {{Cm}} -> C (R x1 ... xn)` for its class `C`.
+each of type `forall x1 ... xn. {{C1}} -> ... -> {{Cm}} -> I` for its instance `I` in the table.
 The generated instances have no names; they are used through instance search, as omitted instance arguments are (see `notes/TypeClasses.md`).
 
 The instances of the arrow classes are chosen as follows, with the parameters fixed and the hypotheses available as instances:
@@ -103,6 +114,44 @@ So `using` is needed only when the search would be ambiguous or would find an un
 In `Examples/EffectInstances.sparcl`, `effect {{Eq s}} -> RC s via Checked s` uses its hypothesis `Eq s` to find the instance `{{Eq s}} -> InternalArrowR (Checked s)`.
 
 An effect declaration needs the classes of `Base` and `Base.Internal`; a module declaring an effect imports `Base.Internal`, which it also needs to declare the instances of the arrow classes.
+
+
+Running computations
+--------------------
+
+`Base` declares the class relating an effect to its arrow:
+
+```
+class LiftableEffectR m (out arr) extends EffectR m where
+  sig liftE : arr a b -> rev a -o m b
+  sig unliftE : (rev a -o m b) -> arr a b
+end
+```
+
+`unliftE` turns a function into an arrow, which can be run as the arrow allows (forward and backward, for `Bij`).
+`liftE` turns an arrow into a function.
+At `m = rev`, they are `lift` and `unlift` with the pair of functions as an arrow.
+As for `lift`, what is unchecked is that the arrow is made of functions inverse to each other; the fault lies where two functions are paired (by the constructor `Bij` of `Base.Internal`, or by the constructors of the arrow type), not in `liftE` or `internalArr`.
+There is no function to run a computation of type `m a` itself, and no other means to take it apart: an effect is observed only as far as its arrow type is.
+So a module can keep an effect abstract by not exporting the constructors of its arrow type, provided that its users do not import `Base.Internal`: instances are visible regardless of import and export lists, so `internalArr` of the instance of `InternalArrowR` for the arrow type makes an arrow from any `Bij`, which `liftE` makes a computation of the effect.
+
+The parameter `arr` is an *output parameter* (see `notes/TypeClasses.md`): it is determined by `m`.
+Instance search matches a goal `LiftableEffectR m arr` by `m` only, and unifies `arr` with the arrow of the instance found; so `unliftE f` has the type of the arrow of the effect of `f` without an annotation.
+For this, the instances of the class are restricted:
+
+* the type variables of the arrow of an instance head must occur in its effect;
+* two instances whose effects match a common type are an error, even if their arrows differ.
+
+The instances generated by effect declarations satisfy both, since `T` refers only to the parameters of `R` and `R` is new.
+Instances can also be declared, for effects written in Sparcl.
+`Examples/EffectLift.sparcl` declares the instance for `rev` with the arrow `Bij`, which `Base` does not have since `Bij` is in `Base.Internal`:
+
+```
+instance LiftableEffectR rev Bij where
+    def liftE (Bij f g) = lift f g
+    def unliftE h = let (f, g) <- unlift h in Bij f g
+end
+```
 
 
 Meaning
@@ -120,10 +169,12 @@ The methods are built from the methods of the arrow classes as follows, where `x
 * `ununitE e m`: as `unpairE`, with no variables to bind; forward, `e` is checked to evaluate to `()`.
 * `invertE f e`: `f x` has no free invertible variables but `x`, since `f` is unrestricted; it is made an arrow of type `T a b`, inverted with `internalInvert`, and applied to `e`.
 * `pinE e h`: the resources are split between `e` and `h`, and `internalPin` applies `h v` to the second part for the value `v` of `e`, as `pin` does.
+* `liftE t e`: `internalArr` of the forward and backward evaluations of `e`, followed by `t`.
+* `unliftE f`: as in `invertE`, `f x` is made an arrow of type `T a b`, which is closed: its resources hold `x` only.
 
 The resources are split as the evaluator does for the arguments of a constructor in a `rev` value: forward, both parts get all the resources and each reads only its own variables; backward, the resources of the two parts are joined, which are disjoint by linearity.
 So the functions of the `Bij` given to `internalArr` are not inverse on whole resources: forward they read a part of the resources they are given, and backward they give back that part only.
-An arrow cannot observe this, since it does not look at the resources, and the computations are closed where values enter or leave them (`invertE`).
+An arrow cannot observe this, since it does not look at the resources, and the computations are closed where values enter or leave them (`invertE`, `unliftE`).
 
 The methods are implemented in Haskell (`EffectImpl.hs`), as functions of the dictionaries of the arrow classes.
 
@@ -143,6 +194,9 @@ Errors
 | no instance of `InternalArrowR T` | `No instance found for Base.Internal.InternalArrowR ...` |
 | several instances of an arrow class, none given after `using` | `Several instances match ...` |
 | `invertE` or `pinE` at an effect without the instance | `No instance found for InvertibleEffectR ...` (where it is used) |
+| an instance of `LiftableEffectR` whose arrow has a variable not in its effect | `Type variable ... of an output parameter of the instance head ... does not occur in its other arguments, ...` |
+| two instances of `LiftableEffectR` for matching effects (declared, or declared and generated) | `Instances for a class with output parameters overlap at ...` |
+| `unliftE` or `liftE` where the effect is not determined | `Ambiguous instance argument: ...` |
 
 The errors of the declaration are reported in the context `when checking the effect declaration of R`.
 The error cases are in `Nonexamples_Illtyped/Effect*.sparcl`.
@@ -157,6 +211,7 @@ Implementation
 | Renaming | `Renaming.hs` | the parameters scope over the hypotheses and the type after `via`; the expressions after `using` renamed as expressions |
 | Kinds | `Typing/Typing.hs` | the kinds of `R` and of the type after `via`, inferred with the data types, synonyms and classes |
 | Type checking | `Typing/Typing.hs`, `Typing/TCMonad.hs` | the choice of the arrow instances and the types of the generated instances (`checkEffectDecls`, `TypedEffectInstance`), registered with the declared instances before the definitions are checked |
+| Output parameters | `Surface/Parser/Exp.hs`, `Surface/Syntax.hs`, `Renaming.hs`, `Typing/TCMonad.hs`, `Typing/Instance.hs`, `Typing/Typing.hs` | the parameters `(out x)` of class declarations (`ParamMode`, `ciOutParams`), search by the other arguments and unification of the output ones (`splitClassArgs`, `searchTy`), solving repeated while it determines more types (`solveInstGoals`), the checks of instance heads and overlaps (`checkOutParamVars`, `checkOverlaps`) |
 | Desugaring | `Desugar.hs`, `Name.hs` | each generated instance is a function of its instance arguments returning a dictionary whose methods are the Haskell functions applied to the dictionary of the arrow class (`desugarEffectInstance`; the names `effectInstName`, `effectHookName`) |
 | Evaluation | `EffectImpl.hs`, `Value.hs`, `Module.hs` | the methods (`effectHooks`), the resources as a value (`VResources`), and the methods among the processor's values |
 
@@ -164,6 +219,5 @@ Implementation
 Limitations
 -----------
 
-* There is no means yet to run a computation of an effect, or to move between `rev a -o R b` and `T a b`; computations of effects can be built and type-checked, but not observed.
 * That the functions of a `Bij` are inverse, and the laws of arrows, are not checked.
 * The generated instances cannot be passed explicitly, since they have no names.

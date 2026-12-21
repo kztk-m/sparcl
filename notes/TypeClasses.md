@@ -127,7 +127,7 @@ Goals of a group of definitions are solved after its bodies are checked (when mo
 
 Search never instantiates type variables of the goal that are still unknown.
 The exception is the output parameters of a class: search matches the other arguments only, then unifies the output arguments with those of the instance found, local or global (there is no backtracking: a mismatch is a type error).
-So `elemAt (Pair 1 2) 1` of `Examples/ClassOutParam.sparcl` has type `Int` without an annotation.
+So `elemAt (Pair 1 2) 1` of `Examples/ClassOutParam.sparcl` has type `Int` without an annotation, and `LiftableEffectR m (out arr)` of `Base` determines the arrow of an effect (see `notes/Effect.md`).
 For this, the instances of a class with output parameters are restricted:
 the type variables of the output arguments of an instance head must occur in its other arguments, and two instances whose other arguments match a common type are an error.
 Goals that cannot be decided are tried again while solving the others determines more of their types.

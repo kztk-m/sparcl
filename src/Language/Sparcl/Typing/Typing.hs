@@ -1611,21 +1611,22 @@ checkEffectDecl r vs hs t us = do
     pin <- maybe (search locals (TyCon nameClassInternalPinnableArrowR [tSk])) (pure . Just) (listedOf nameClassInternalPinnableArrowR)
 
     let effectInst = effectInstName r nameClassEffectR
-        gen c sups e =
+        gen c args sups e =
           TypedEffectInstance
             { teName = effectInstName r c
-            , teType = forAllTy (foldr (TyInstFun . snd) (TyCon c [TyCon r (map TyVar vs)]) hs)
+            , teType = forAllTy (foldr (TyInstFun . snd) (TyCon c (TyCon r (map TyVar vs) : args)) hs)
             , teClass = c
             , teLocals = locals
             , teSupers = sups
             , teArrow = e
             }
     pure $
-      gen nameClassEffectR [] arrow
-        : [gen nameClassInvertibleEffectR [effectInst] e | Just e <- [inv]]
-        ++ [gen nameClassPinnableEffectR [effectInst] e | Just e <- [pin]]
+      gen nameClassEffectR [] [] arrow
+        : gen nameClassLiftableEffectR [t] [effectInst] arrow
+        : [gen nameClassInvertibleEffectR [] [effectInst] e | Just e <- [inv]]
+        ++ [gen nameClassPinnableEffectR [] [effectInst] e | Just e <- [pin]]
   where
-    effectClasses = [nameClassEffectR, nameClassInvertibleEffectR, nameClassPinnableEffectR]
+    effectClasses = [nameClassEffectR, nameClassLiftableEffectR, nameClassInvertibleEffectR, nameClassPinnableEffectR]
     arrowClasses = [nameClassInternalArrowR, nameClassInternalInvertibleArrowR, nameClassInternalPinnableArrowR]
 
     forAllTy ty

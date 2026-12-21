@@ -70,7 +70,8 @@ Contents of `Base`
 
 * the types `Int`, `Char`, `Rational` (external), `Bool`, `Un` and `Many`;
 * the arithmetic operators on `Int` and `Rational` and their fixities, and the comparisons `eqInt`, `leInt`, `ltInt` and the same for `Char` and `Rational` (external);
-* the class `EffectR` of effects over `rev`, used by `rev*` patterns, its subclasses `InvertibleEffectR` and `PinnableEffectR`, and their instances for `rev` (see `notes/RevStar.md`).
+* the class `EffectR` of effects over `rev`, used by `rev*` patterns, its subclasses `InvertibleEffectR` and `PinnableEffectR`, and their instances for `rev` (see `notes/RevStar.md`);
+* the subclass `LiftableEffectR m (out arr)` of `EffectR`, which relates an effect to the arrow implementing it (see `notes/Effect.md`); `Base` has no instance of it.
 
 `invertE` of `InvertibleEffectR` replaces the function `invert` that several examples used to define for themselves:
 
