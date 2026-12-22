@@ -27,14 +27,14 @@ def compareSwap i t =
 -- Compares a[j-1] and a[j], recording a swap in d[j-i-1].
 sig bsortStep : Int -> Int -> rev (MArray Int, MArray Int) -o MemR (MArray Int, MArray Int)
 def bsortStep i j (rev* (a, d)) =
-  bindR (sliceAt (j - 1) a) (\(rev* (a1, e2, a3)) ->
-  bindR (sliceAt 0 a3) (\(rev* (a3, e4, a5)) ->
-  bindR (sliceAt (j - i - 1) d) (\(rev* (d1, c, d3)) ->
-  let rev* (e2, e4, c) <- compareSwap i (rev (e2, e4, c)) in
-  bindR (combineAt (j - i - 1) (rev (d1, c, d3))) (\d ->
-  bindR (combineAt 0 (rev (a3, e4, a5))) (\a3 ->
-  bindR (combineAt (j - 1) (rev (a1, e2, a3))) (\a ->
-  pureR (rev (a, d))))))))
+  doR rev* (a1, e2, a3) <- sliceAt (j - 1) a;
+      rev* (a3, e4, a5) <- sliceAt 0 a3;
+      rev* (d1, c, d3) <- sliceAt (j - i - 1) d;
+      rev* (e2, e4, c) <- pureR (compareSwap i (rev (e2, e4, c)));
+      d <- combineAt (j - i - 1) (rev (d1, c, d3));
+      a3 <- combineAt 0 (rev (a3, e4, a5));
+      a <- combineAt (j - 1) (rev (a1, e2, a3))
+  in pureR (rev (a, d))
 
 sig bsortLoop : Int -> Int -> Int -> rev (MArray Int, MArray Int) -o MemR (MArray Int, MArray Int)
 def bsortLoop n i j p =
@@ -43,28 +43,30 @@ def bsortLoop n i j p =
   | False ->
       case eqInt j i of
         True -> bsortLoop n (i + 1) (n - 1) p
-      | False -> bindR (bsortStep i j p) (bsortLoop n i (j - 1))
+      | False -> doR p <- bsortStep i j p in bsortLoop n i (j - 1) p
       end
   end
 
 sig bsortWithLength : Int -> rev (MArray Int) -o MemR (MArray Int, MArray Int)
-def bsortWithLength n a = bindR (newMArray eqInt n 0 (rev ())) (\d -> bsortLoop n 0 (n - 1) (rev (a, d)))
+def bsortWithLength n a =
+  doR d <- newMArray eqInt n 0 (rev ())
+  in bsortLoop n 0 (n - 1) (rev (a, d))
 
 sig bsort : rev (MArray Int) -o MemR (MArray Int, MArray Int)
 def bsort a =
-  let rev* (l, a) <- lengthMArray a in
-  bindR (pinE l (\n -> bsortWithLength n a)) (\(rev* (l, (a, d))) ->
-  pureR (rev (checkLengthMArray l a, d)))
+  doR rev* (l, a) <- pureR (lengthMArray a);
+      rev* (l, (a, d)) <- pinE l (\n -> bsortWithLength n a)
+  in pureR (rev (checkLengthMArray l a, d))
 
 -- runs
 
 sig bsortIArray : rev (IArray Int) -o MemR (IArray Int, IArray Int)
 def bsortIArray arr =
-  bindR (thaw arr) (\a ->
-  bindR (bsort a) (\(rev* (a, d)) ->
-  bindR (freeze a) (\a ->
-  bindR (freeze d) (\d ->
-  pureR (rev (a, d))))))
+  doR a <- thaw arr;
+      rev* (a, d) <- bsort a;
+      a <- freeze a;
+      d <- freeze d
+  in pureR (rev (a, d))
 
 data List a = Nil | Cons a (List a)
 
