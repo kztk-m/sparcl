@@ -285,8 +285,8 @@ rearrangeOp loc level localnames op exp1 exp2 = do
 
 
 
--- | Expands do into bind of Monad, and doR into bindR of EffectR. A statement
---   e is bound to _ in do, and to rev* () in doR.
+-- | Expands do into bind of Monad, and rdo into bindR of EffectR. A statement
+--   e is bound to _ in do, and to rev* () in rdo.
 expandDo :: DoKind -> [(Maybe (LPat 'Parsing), LExp 'Parsing)] -> LExp 'Parsing -> LExp 'Parsing
 expandDo k ss e0 = foldr stmt e0 ss
   where

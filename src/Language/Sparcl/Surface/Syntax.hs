@@ -260,7 +260,7 @@ type family XDo (p :: Pass) where
   XDo 'Renaming = Void
   XDo 'TypeCheck = Void
 
--- | @do@ (by @bind@ of @Monad@) or @doR@ (by @bindR@ of @EffectR@).
+-- | @do@ (by @bind@ of @Monad@) or @rdo@ (by @bindR@ of @EffectR@).
 data DoKind = DoMonad | DoEffectR
 
 -- | Tag of @InstHole@.
@@ -376,7 +376,7 @@ instance (AllPretty p) => Pretty (Exp p) where
           )
   pprPrec k (Do _ dk ss r) =
     parensIf (k > 0) $
-      D.text (case dk of DoMonad -> "do"; DoEffectR -> "doR")
+      D.text (case dk of DoMonad -> "do"; DoEffectR -> "rdo")
         <+> D.align
           ( D.vcat (map (\(mp, e) -> maybe mempty (\p -> ppr p <+> text "<- ") mp <> ppr e <> D.semi) ss)
               <> D.line

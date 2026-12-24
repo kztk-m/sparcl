@@ -27,7 +27,7 @@ def compareSwap i t =
 -- Compares a[j-1] and a[j], recording a swap in d[j-i-1].
 sig bsortStep : Int -> Int -> rev (MArray Int, MArray Int) -o MemR (MArray Int, MArray Int)
 def bsortStep i j (rev* (a, d)) =
-  doR rev* (a1, e2, a3) <- sliceAt (j - 1) a;
+  rdo rev* (a1, e2, a3) <- sliceAt (j - 1) a;
       rev* (a3, e4, a5) <- sliceAt 0 a3;
       rev* (d1, c, d3) <- sliceAt (j - i - 1) d;
       rev* (e2, e4, c) <- pureR (compareSwap i (rev (e2, e4, c)));
@@ -43,18 +43,18 @@ def bsortLoop n i j p =
   | False ->
       case eqInt j i of
         True -> bsortLoop n (i + 1) (n - 1) p
-      | False -> doR p <- bsortStep i j p in bsortLoop n i (j - 1) p
+      | False -> rdo p <- bsortStep i j p in bsortLoop n i (j - 1) p
       end
   end
 
 sig bsortWithLength : Int -> rev (MArray Int) -o MemR (MArray Int, MArray Int)
 def bsortWithLength n a =
-  doR d <- newMArray eqInt n 0 (rev ())
+  rdo d <- newMArray eqInt n 0 (rev ())
   in bsortLoop n 0 (n - 1) (rev (a, d))
 
 sig bsort : rev (MArray Int) -o MemR (MArray Int, MArray Int)
 def bsort a =
-  doR rev* (l, a) <- pureR (lengthMArray a);
+  rdo rev* (l, a) <- pureR (lengthMArray a);
       rev* (l, (a, d)) <- pinE l (\n -> bsortWithLength n a)
   in pureR (rev (checkLengthMArray l a, d))
 
@@ -62,7 +62,7 @@ def bsort a =
 
 sig bsortIArray : rev (IArray Int) -o MemR (IArray Int, IArray Int)
 def bsortIArray arr =
-  doR a <- thaw arr;
+  rdo a <- thaw arr;
       rev* (a, d) <- bsort a;
       a <- freeze a;
       d <- freeze d

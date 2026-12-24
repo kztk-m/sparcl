@@ -68,7 +68,7 @@ keyWords = ["local", "let", "let1", "in", "if", "then", "else", "where", "end",
             "case", "of", "with", "rev", "module", "import",
             "sig", "def", "data", "type", "fixity", "external",
             "lift", "unlift", "pin",
-            "revdo", "do", "doR", "class", "instance", "extends",
+            "revdo", "do", "rdo", "class", "instance", "extends",
             "effect", "via", "using",
             "Type", "Multiplicity" ]
 

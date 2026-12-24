@@ -1,5 +1,5 @@
 -- It is intentional that this program causes a type error.
--- A variable bound in doR is linear, and must be used.
+-- A statement of rdo without a binding must have type m ().
 
 import Base.Internal
 
@@ -9,4 +9,4 @@ sig addRB : Int -> rev Int -o RB Int
 def addRB n = liftE (Bij (\x -> x + n) (\y -> y - n))
 
 sig f : rev Int -o RB ()
-def f x = doR y <- addRB 1 x in pureR (rev ())
+def f x = rdo addRB 1 x; in pureR (rev ())

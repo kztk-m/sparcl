@@ -559,7 +559,7 @@ funExpr =
               return $ Loc (startLoc <> location e) $ RDO as e
           )
       <|> ( do
-              k <- (DoEffectR <$ keyword "doR") <|> (DoMonad <$ keyword "do")
+              k <- (DoEffectR <$ keyword "rdo") <|> (DoMonad <$ keyword "do")
               ss <- doStatement `P.sepEndBy` semicolon
               void $ keyword "in"
               e <- expr

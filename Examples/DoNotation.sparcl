@@ -1,4 +1,4 @@
--- do (by bind of Monad) and doR (by bindR of EffectR).
+-- do (by bind of Monad) and rdo (by bindR of EffectR).
 
 import Base.Internal
 import Base.Memory
@@ -49,7 +49,7 @@ def refTwice n =
      _ <- fwdMem (unliftE freeRef) r
   in pure x
 
--- doR: binding rev variables, rev* patterns, and statements of type m ()
+-- rdo: binding rev variables, rev* patterns, and statements of type m ()
 effect RB via Bij
 
 sig addRB : Int -> rev Int -o RB Int
@@ -57,13 +57,13 @@ def addRB n = liftE (Bij (\x -> x + n) (\y -> y - n))
 
 sig incPair : rev (Int, Int) -o RB (Int, Int)
 def incPair p =
-  doR rev* (x, y) <- pureR p;
+  rdo rev* (x, y) <- pureR p;
       x <- addRB 1 x;
       y <- addRB 2 y
   in pureR (rev (y, x))
 
 sig dropUnit : rev ((), Int) -o RB Int
-def dropUnit (rev* (u, x)) = doR pureR u; in addRB 3 x
+def dropUnit (rev* (u, x)) = rdo pureR u; in addRB 3 x
 
 sig fwdB : Bij a b -> a -> b
 def fwdB (Bij f _) = f
@@ -84,15 +84,15 @@ def mixedOp = do x <- Just 3 >>= (\a -> pure (a + 1)) in (\k -> bind (Just x) k)
 
 sig mixedR : rev (Int, Int) -o RB (Int, Int)
 def mixedR (rev* (x, y)) =
-  doR x <- bindR (addRB 1 x) (\a -> pureR a);
+  rdo x <- bindR (addRB 1 x) (\a -> pureR a);
       y <- pureR y;
       pureR (rev ())
-  in bindR (addRB 10 x) (\x' -> doR y' <- addRB 100 y in pureR (rev (x', y')))
+  in bindR (addRB 10 x) (\x' -> rdo y' <- addRB 100 y in pureR (rev (x', y')))
 
--- doR in MemR
+-- rdo in MemR
 sig incRefR : rev Int -o MemR Int
 def incRefR x =
-  doR r <- newRef x;
+  rdo r <- newRef x;
       r <- modifyRef (\v -> lift (\n -> n + 1) (\n -> n - 1) v) r
   in freeRef r
 
