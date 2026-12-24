@@ -13,6 +13,7 @@ module Language.Sparcl.Surface.Syntax (
   Ty (..),
   TConstraint (..),
   TyBinder (..),
+  ParamMode (..),
   tyBinderName,
   stripTParens,
   LPat,
@@ -23,7 +24,10 @@ module Language.Sparcl.Surface.Syntax (
   argExp,
   mapArg,
   XOp,
+  XDo,
+  DoKind (..),
   XHole,
+  XPREVStar,
   Clause (..),
   Prec (..),
   Assoc (..),
@@ -34,6 +38,7 @@ module Language.Sparcl.Surface.Syntax (
   Decl (..),
   CDecl (..),
   TopDecl (..),
+  Linkage (..),
   Module (..),
   Export,
   Import (..),
@@ -89,6 +94,10 @@ data TyBinder p = TyBinder !(XTId p) !(Maybe (LTy p))
 
 tyBinderName :: TyBinder p -> XTId p
 tyBinderName (TyBinder x _) = x
+
+-- | Whether a class parameter is an output parameter, written @(out x)@.
+data ParamMode = InParam | OutParam
+  deriving (Eq, Show)
 
 -- TODO: Maybe, we should add Eq or Ord later.
 data TConstraint p
@@ -245,6 +254,15 @@ type family XOp (p :: Pass) where
   XOp 'Renaming = ()
   XOp 'TypeCheck = Void
 
+-- | Tag of @Do@, which the renamer expands.
+type family XDo (p :: Pass) where
+  XDo 'Parsing = ()
+  XDo 'Renaming = Void
+  XDo 'TypeCheck = Void
+
+-- | @do@ (by @bind@ of @Monad@) or @rdo@ (by @bindR@ of @EffectR@).
+data DoKind = DoMonad | DoEffectR
+
 -- | Tag of @InstHole@.
 type family XHole (p :: Pass) where
   XHole 'Parsing = Void
@@ -287,6 +305,7 @@ data Exp p
   | Parens !(LExp p) -- for operators
   | Op (XOp p) !(XId p) !(LExp p) !(LExp p)
   | RDO ![(LPat p, LExp p)] !(LExp p)
+  | Do (XDo p) !DoKind ![(Maybe (LPat p), LExp p)] !(LExp p) -- do s1; ...; sn in e, where si is p <- e or e
   | Unlift
   | RCon !(XId p)
   | RPin
@@ -355,6 +374,14 @@ instance (AllPretty p) => Pretty (Exp p) where
               <> D.line
               <> text "before" <+> ppr r
           )
+  pprPrec k (Do _ dk ss r) =
+    parensIf (k > 0) $
+      D.text (case dk of DoMonad -> "do"; DoEffectR -> "rdo")
+        <+> D.align
+          ( D.vcat (map (\(mp, e) -> maybe mempty (\p -> ppr p <+> text "<- ") mp <> ppr e <> D.semi) ss)
+              <> D.line
+              <> text "in" <+> ppr r
+          )
   pprPrec _ RPin = text "pin"
 
 -- pprPrec k (RPin e1 e2) = parensIf (k > 9) $
@@ -365,6 +392,7 @@ data Pat p
   = PVar !(XId p)
   | PCon !(XId p) ![LPat p]
   | PREV !(LPat p)
+  | PREVStar !(XPREVStar p) !(LPat p) -- rev* p
   | PWild !(XPWild p) -- PWild x will be treated as !x after renaming
   | PInst !(LPat p) -- {{p}} (binding an instance argument)
   -- TODO: Add literal pattern
@@ -374,6 +402,12 @@ type family XPWild (p :: Pass) where
   XPWild 'Parsing = ()
   XPWild 'Renaming = XId 'Renaming
   XPWild 'TypeCheck = XId 'TypeCheck
+
+-- | Tag of @PREVStar@: after type checking, the EffectR instance hole, as in @InstHole@.
+type family XPREVStar (p :: Pass) where
+  XPREVStar 'Parsing = ()
+  XPREVStar 'Renaming = ()
+  XPREVStar 'TypeCheck = (XId 'TypeCheck, IORef (Maybe (LExp 'TypeCheck)))
 
 instance (AllPretty p) => Pretty (Loc (Pat p)) where
   pprPrec k = pprPrec k . unLoc
@@ -391,6 +425,9 @@ instance (AllPretty p) => Pretty (Pat p) where
   pprPrec k (PREV p) =
     parensIf (k > 0) $
       D.text "rev" D.<+> pprPrec 1 p
+  pprPrec k (PREVStar _ p) =
+    parensIf (k > 0) $
+      D.text "rev*" D.<+> pprPrec 1 p
   pprPrec _ (PWild _) = D.text "_"
   pprPrec _ (PInst p) = D.text "{{" <> pprPrec 0 p <> D.text "}}"
 
@@ -486,16 +523,21 @@ type family XHDecls p where
   XHDecls 'Renaming = ()
   XHDecls 'TypeCheck = ()
 
+-- | Whether a declaration is implemented by the processor (@external@).
+data Linkage = Ordinary | External
+  deriving (Eq, Show)
+
 data TopDecl p
   = DDecl !(Decl p)
-  | DData !(XTId p) ![TyBinder p] ![Loc (CDecl p)] -- data type declaration
+  | DData !Linkage !(XTId p) ![TyBinder p] ![Loc (CDecl p)] -- data type declaration
   | DType !(XTId p) ![TyBinder p] !(LTy p)
-  | DClass !(XTId p) ![TyBinder p] ![LTy p] !(Decls p (LDecl p)) -- class C a1 ... an extends S1, ..., Sm where ... end
+  | DClass !(XTId p) ![(ParamMode, TyBinder p)] ![LTy p] !(Decls p (LDecl p)) -- class C a1 ... an extends S1, ..., Sm where ... end
   | DInst !(Maybe (XId p)) !(LTy p) !(Decls p (LDecl p)) -- instance [x :] {{S1}} -> ... -> C t1 ... tn where ... end
+  | DEffect ![LTy p] !(XTId p) ![TyBinder p] !(LTy p) ![LExp p] -- effect {{H1}} -> ... -> R a1 ... an via T [using e1, ..., ek]
 
 data Decl p
   = DDef !(XId p) ![([LPat p], Clause p)]
-  | DSig !(XId p) !(LTy p)
+  | DSig !Linkage !(XId p) !(LTy p) -- External only at the top level
   | DFixity !(XId p) !Prec !Assoc -- TODO: will be replaced with "DDefOp"
 
 -- \| DMutual [LDecl]
@@ -511,7 +553,9 @@ instance (AllPretty p) => Pretty (Loc (TopDecl p)) where
     D.vsep (map ppr ds)
 
 instance (AllPretty p) => Pretty (TopDecl p) where
-  ppr (DData t targs constrs) =
+  ppr (DData External t targs _) =
+    D.hsep ([D.text "external", D.text "data", ppr t] ++ map ppr targs)
+  ppr (DData Ordinary t targs constrs) =
     D.hsep ([D.text "data", ppr t] ++ map ppr targs)
       D.<> D.nest 2 (D.line D.<> D.text "=" D.<+> D.group (pprCs constrs))
     where
@@ -523,14 +567,29 @@ instance (AllPretty p) => Pretty (TopDecl p) where
       D.<+> D.align (ppr ty)
   ppr (DDecl d) = ppr d
   ppr (DClass c xs sups ws) =
-    D.hsep ([D.text "class", ppr c] ++ map ppr xs ++ pprSups sups)
+    D.hsep ([D.text "class", ppr c] ++ map pprParam xs ++ pprSups sups)
       D.<> pprClassBody ws
     where
+      pprParam (InParam, b) = ppr b
+      pprParam (OutParam, TyBinder x Nothing) = D.parens (D.text "out" D.<+> ppr x)
+      pprParam (OutParam, TyBinder x (Just k)) = D.parens (D.text "out" D.<+> ppr x D.<+> D.text ":" D.<+> ppr k)
       pprSups [] = []
       pprSups ts = [D.text "extends", D.align $ D.hsep $ D.punctuate D.comma $ map ppr ts]
   ppr (DInst x ty ws) =
     D.hsep ([D.text "instance"] ++ maybe [] (\n -> [ppr n, D.colon]) x ++ [D.align (ppr ty)])
       D.<> pprClassBody ws
+  ppr (DEffect hs r xs t us) =
+    D.hsep
+      ( [D.text "effect"]
+          ++ [D.text "{{" D.<> ppr h D.<> D.text "}}" D.<+> D.text "->" | h <- hs]
+          ++ [ppr r]
+          ++ map ppr xs
+          ++ [D.text "via", ppr t]
+          ++ pprUsing us
+      )
+    where
+      pprUsing [] = []
+      pprUsing es = [D.text "using", D.align $ D.hsep $ D.punctuate D.comma $ map ppr es]
 
 pprClassBody :: (AllPretty p) => Decls p (LDecl p) -> Doc
 pprClassBody (Decls _ ds) = pprClassBodyList ds
@@ -565,8 +624,11 @@ instance (AllPretty p) => Pretty (Decl p) where
       pprPC (ps, c) =
         D.align $
           D.hsep (map (pprPrec 1) ps ++ [D.text "="]) D.<+> ppr c
-  ppr (DSig n t) =
-    D.text "sig" D.<+> pprVarName n D.<+> D.colon D.<+> ppr t
+  ppr (DSig lk n t) =
+    external lk (D.text "sig" D.<+> pprVarName n D.<+> D.colon D.<+> ppr t)
+    where
+      external Ordinary d = d
+      external External d = D.text "external" D.<+> d
   ppr (DFixity n k a) =
     D.text "fixity" D.<+> ppr n D.<+> ppr k D.<+> ppr a
 

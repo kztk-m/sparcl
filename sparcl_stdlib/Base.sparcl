@@ -1,0 +1,111 @@
+-- The standard module imported implicitly by every other module.
+-- Declarations marked external are implemented by the processor.
+
+module Base where
+
+external data Int
+external data Char
+external data Rational
+
+data Bool = False | True
+
+data Un a where
+  sig U : a # Omega -> Un a
+end
+
+data Many (p : Multiplicity) a where
+  sig MkMany : a # p -> Many p a
+end
+
+external sig (+) : Int -o Int -o Int
+external sig (-) : Int -o Int -o Int
+external sig (*) : Int -o Int -o Int
+external sig (%) : Int -o Int -o Rational
+
+external sig (+%) : Rational -o Rational -o Rational
+external sig (-%) : Rational -o Rational -o Rational
+external sig (*%) : Rational -o Rational -o Rational
+external sig (/%) : Rational -o Rational -o Rational
+
+fixity + 60 left
+fixity - 60 left
+fixity * 70 left
+fixity % 70 left
+fixity +% 60 left
+fixity -% 60 left
+fixity *% 70 left
+fixity /% 70 left
+
+external sig eqInt : Int -o Int -o Bool
+external sig leInt : Int -o Int -o Bool
+external sig ltInt : Int -o Int -o Bool
+external sig eqChar : Char -o Char -o Bool
+external sig leChar : Char -o Char -o Bool
+external sig ltChar : Char -o Char -o Bool
+external sig eqRational : Rational -o Rational -o Bool
+external sig leRational : Rational -o Rational -o Bool
+external sig ltRational : Rational -o Rational -o Bool
+
+-- Functors and monads.
+
+class Functor f where
+  sig fmap : (a -> b) -> f a -> f b
+end
+
+class Applicative f extends Functor f where
+  sig pure : a -> f a
+  sig (<*>) : f (a -> b) -> f a -> f b
+  fixity <*> 4 left
+end
+
+class Monad m extends Applicative m where
+  sig bind : m a -> (a -> m b) -> m b
+end
+
+sig (<$>) : {{Functor f}} -> (a -> b) -> f a -> f b
+def (<$>) = fmap
+
+fixity <$> 4 left
+
+sig (>>=) : {{Monad m}} -> m a -> (a -> m b) -> m b
+def (>>=) = bind
+
+fixity >>= 1 left
+
+-- Effects over rev.
+
+class EffectR m where
+  sig pureR : rev a -o m a
+  sig bindR : m a -o (rev a -o m b) -o m b
+  sig unpairE : rev (a, b) -o (rev a -o rev b -o m c) -o m c
+  sig ununitE : rev () -o m r -o m r
+end
+
+class InvertibleEffectR m extends EffectR m where
+  sig invertE : (rev a -o m b) -> rev b -o m a
+end
+
+class PinnableEffectR m extends EffectR m where
+  sig pinE : rev a -o (a -> m b) -o m (a, b)
+end
+
+-- The arrow arr of an effect m.
+class LiftableEffectR m (out arr) extends EffectR m where
+  sig liftE : arr a b -> rev a -o m b
+  sig unliftE : (rev a -o m b) -> arr a b
+end
+
+instance EffectR rev where
+  def pureR x = x
+  def bindR x k = k x
+  def unpairE p k = case p of rev (a, b) -> k a b end
+  def ununitE u m = case u of rev () -> m end
+end
+
+instance InvertibleEffectR rev where
+  def invertE f = let (x, y) <- unlift f in lift y x
+end
+
+instance PinnableEffectR rev where
+  def pinE = pin
+end

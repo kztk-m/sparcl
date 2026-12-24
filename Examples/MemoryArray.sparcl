@@ -1,0 +1,78 @@
+-- Arrays of Base.Memory.
+
+import Base.Memory
+
+sig fwd : (rev a -o rev b) -> a -> b
+def fwd h = case unlift h of (f, _) -> f end
+
+sig bwd : (rev a -o rev b) -> b -> a
+def bwd h = case unlift h of (_, g) -> g end
+
+sig tens : Int -> Int
+def tens i = i * 10
+
+sig ia : IArray Int
+def ia = fwd (generate eqInt 4 tens) ()
+
+sig newM : Int -> Mem (MArray Int)
+def newM n = fwdMem (unliftE (newMArray eqInt n 0)) ()
+
+sig freezeM : MArray a -> Mem (IArray a)
+def freezeM = fwdMem (unliftE freeze)
+
+sig incAt : Int -> rev (MArray Int) -o MemR (MArray Int)
+def incAt i = modifyMArrayAt i (\x -> lift (\n -> n + 1) (\n -> n - 1) x)
+
+sig incTwo : rev (IArray Int) -o MemR (IArray Int)
+def incTwo arr = bindR (thaw arr) (\a -> bindR (incAt 0 a) (\a -> bindR (incAt 2 a) freeze))
+
+sig swapFirst : rev (Int, IArray Int) -o MemR (Int, IArray Int)
+def swapFirst (rev* (y, arr)) =
+  bindR (thaw arr) (\a ->
+  bindR (swapMArrayAt 0 y a) (\(rev* (x, a)) ->
+  bindR (freeze a) (\arr -> pureR (rev (x, arr)))))
+
+sig sideLengths : rev (IArray Int) -o MemR (Int, Int, IArray Int)
+def sideLengths arr =
+  bindR (thaw arr) (\a ->
+  bindR (sliceAt 1 a) (\(rev* (l, x, r)) ->
+  let rev* (nl, l) <- lengthMArray l in
+  let rev* (nr, r) <- lengthMArray r in
+  bindR (combineAt 1 (rev (l, x, r))) (\a ->
+  bindR (freeze a) (\arr -> pureR (rev (nl, nr, arr))))))
+
+def t1 = fwd (readIArrayAt eqInt 2) ia
+def t2 = fwd lengthIArray ia
+def t3 = bwd (generate eqInt 4 tens) ia
+def t4 = runMem (newM 3 >>= \a -> writeMArrayAt 1 5 a >>= \_ -> readMArrayAt 1 a >>= \x -> freezeM a >>= \arr -> pure (x, arr))
+def t5 = runMem (fwdMem (unliftE incTwo) ia)
+def t6 = runMem (bwdMem (unliftE incTwo) t5)
+def t7 = runMem (fwdMem (unliftE swapFirst) (7, ia))
+def t8 = runMem (bwdMem (unliftE swapFirst) t7)
+def t9 = runMem (fwdMem (unliftE sideLengths) ia)
+def t10 = runMem (bwdMem (unliftE sideLengths) t9)
+
+-- Expected values
+
+sig fromList : List Int -> IArray Int
+def fromList xs = fwd (generate eqInt (len xs) (nth xs)) ()
+
+data List a = Nil | Cons a (List a)
+
+sig len : List a -> Int
+def len Nil = 0
+      | (Cons _ xs) = 1 + len xs
+
+sig nth : List Int -> Int -> Int
+def nth (Cons x xs) i = case eqInt i 0 of True -> x | False -> nth xs (i - 1) end
+
+def t1' = (20, ia)
+def t2' = (4, ia)
+def t3' = ()
+def t4' = (5, fromList (Cons 0 (Cons 5 (Cons 0 Nil))))
+def t5' = fromList (Cons 1 (Cons 10 (Cons 21 (Cons 30 Nil))))
+def t6' = ia
+def t7' = (0, fromList (Cons 7 (Cons 10 (Cons 20 (Cons 30 Nil)))))
+def t8' = (7, ia)
+def t9' = (1, 2, ia)
+def t10' = ia

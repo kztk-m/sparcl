@@ -1,0 +1,30 @@
+-- rev* patterns across modules (2/2): Base is imported without EffectR and
+-- its methods, and the instance for RReader comes from another module.
+
+module Examples.RevStarModB where
+
+import Base (Int)
+import Examples.RevStarModA (RReader, runReader, retReader, fwd, bwd)
+
+sig swapR : rev (a, b) -o rev (b, a)
+def swapR (rev* (a, b)) = rev (b, a)
+
+sig unitF : rev () -o rev Int -o rev Int
+def unitF (rev* ()) y = y
+
+sig swapRd : rev (a, b) -o RReader e (b, a)
+def swapRd (rev* (a, b)) = retReader (rev (b, a))
+
+def t1 = fwd swapR (1, 2)
+def t2 = bwd swapR (1, 2)
+def t3 = bwd (\(rev (u, y)) -> unitF u y) 4
+def t4 = fwd (\p -> runReader (swapRd p) 0) (1, 2)
+def t5 = bwd (\p -> runReader (swapRd p) 0) (1, 2)
+
+-- Expected values
+
+def t1' = (2, 1)
+def t2' = (2, 1)
+def t3' = ((), 4)
+def t4' = (2, 1)
+def t5' = (2, 1)

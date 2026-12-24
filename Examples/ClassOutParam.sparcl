@@ -1,0 +1,57 @@
+-- Output parameters of classes, written (out x).
+
+data Pair a = Pair a a
+
+class Container f (out e) where
+    sig elemAt : f -> Int -> e
+end
+
+instance Container (Pair a) a where
+    def elemAt (Pair x y) i =
+        case eqInt i 0 of
+        | True -> x
+        | False -> y
+        end
+end
+
+def t1 = elemAt (Pair 1 2) 1
+
+def t2 = elemAt (elemAt (Pair (Pair 1 2) (Pair 3 4)) 1) 0
+
+-- from the local instance
+sig both : {{Container f e}} -> f -> (e, e)
+def both c = (elemAt c 0, elemAt c 1)
+
+def t3 = both (Pair True False)
+
+-- only output parameters
+class Default (out a) where
+    sig dflt : a
+end
+
+instance Default Int where
+    def dflt = 42
+end
+
+def t4 = dflt
+
+-- with a kind annotation
+class Unwrap w (out a : Type) where
+    sig unwrap : w -> a
+end
+
+data Box = Box Int
+
+instance Unwrap Box Int where
+    def unwrap (Box n) = n
+end
+
+def t5 = unwrap (Box 7)
+
+-- Expected values
+
+def t1' = 2
+def t2' = 3
+def t3' = (True, False)
+def t4' = 42
+def t5' = 7

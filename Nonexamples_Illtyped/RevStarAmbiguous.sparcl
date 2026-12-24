@@ -1,0 +1,4 @@
+-- It is intentional that this program causes a type error.
+-- Nothing determines the EffectR instance of the rev* pattern.
+
+def h = \(rev* (a, b)) -> pureR (rev (b, a))

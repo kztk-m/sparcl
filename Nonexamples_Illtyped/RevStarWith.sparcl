@@ -1,0 +1,6 @@
+-- It is intentional that this program causes an error.
+-- A clause with a rev* pattern cannot have a with-clause.
+
+sig fstR : rev (Int, Int) -o rev Int
+def fstR (rev* (a, b)) = a
+    with \_ -> True

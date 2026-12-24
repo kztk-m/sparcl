@@ -1,0 +1,15 @@
+-- It is intentional that this program causes a type error.
+-- A class whose parameters are all output parameters has at most one
+-- instance.
+
+class Default (out a) where
+    sig dflt : a
+end
+
+instance Default Int where
+    def dflt = 42
+end
+
+instance Default Bool where
+    def dflt = True
+end

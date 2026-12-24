@@ -30,9 +30,6 @@ def mul' z (rev Z) = rev Z with isZ
 def q3 = fwd (mul (S (S Z))) (S (S Z))
 def q4 = fwd (\x -> mul (S (S Z)) x) (S (S (S (S Z))))
 
-sig invert : (rev a -o rev b) -> (rev b -o rev a)
-def invert f = case unlift f of (x,y) -> lift y x end 
-
 
 def exp0 = \x -> add (S Z) (mul (S (S Z)) x)
 

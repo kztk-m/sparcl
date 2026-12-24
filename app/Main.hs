@@ -5,15 +5,18 @@ import           System.Console.GetOpt
 import           System.Environment
 
 import           Data.Maybe            (fromMaybe)
+import           Paths_sparcl          (getDataDir)
 import           Text.Read             (readMaybe)
 
 data OptConf = OptConf { optSearchPath     :: !(Maybe [FilePath]),
+                         optStdlibDir      :: !(Maybe FilePath),
                          optInputFile      :: !(Maybe FilePath),
                          optVerbosityLevel :: !VerbosityLevel,
                          optHelpMode       :: !Bool }
 
 initOptConf :: OptConf
 initOptConf = OptConf { optSearchPath = Nothing,
+                        optStdlibDir = Nothing,
                         optInputFile  = Nothing,
                         optVerbosityLevel = 0,
                         optHelpMode = False }
@@ -21,10 +24,12 @@ initOptConf = OptConf { optSearchPath = Nothing,
 options :: [ OptDescr (OptConf -> OptConf) ]
 options =
   [ Option ['v'] ["verbosity"] (OptArg optV "VERBOSITY") "Set the verbosity level to VERBOSITY.",
+    Option []    ["stdlib"]    (ReqArg optS "DIR") "Use the standard modules in DIR.",
     Option ['h'] ["help"]      (NoArg optH) "Show this help message."
   ]
   where
     optV m c = c { optVerbosityLevel = fromMaybe 1 (readMaybe =<< m) }
+    optS d c = c { optStdlibDir = Just d }
     optH c = c { optHelpMode = True }
 
 helpMessage :: IO ()
@@ -59,6 +64,7 @@ main = do
     Just oc ->
       if optHelpMode oc then
         helpMessage
-      else
-        startREPL (optVerbosityLevel oc) (optSearchPath oc) (optInputFile oc)
+      else do
+        stdlib <- maybe getDataDir return (optStdlibDir oc)
+        startREPL (optVerbosityLevel oc) stdlib (optSearchPath oc) (optInputFile oc)
     Nothing -> return ()

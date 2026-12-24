@@ -3,10 +3,6 @@
 
 data Maybe a = Nothing | Just a
 
-class Functor f where
-    sig fmap : (a -> b) -> f a -> f b
-end
-
 instance Functor Maybe where
     def fmap _ Nothing  = Nothing
            | g (Just x) = Just (g x)

@@ -12,7 +12,7 @@ module Language.Sparcl.Typing.Typing (
 import Control.Monad
 import Control.Monad.Except
 import Control.Monad.IO.Class (liftIO)
-import Control.Monad.Reader (asks)
+import Control.Monad.Reader (asks, local)
 import Data.IORef (newIORef, readIORef)
 import Data.Maybe (catMaybes, fromMaybe)
 import Data.Void
@@ -32,6 +32,7 @@ import Language.Sparcl.Surface.Syntax hiding (
   TConstraint (..),
   Ty (..),
  )
+import Language.Sparcl.Surface.PatSeparation (RevPart (..), groupAlts, makeTuplePatS)
 import Language.Sparcl.Typing.Constraint
 import Language.Sparcl.Typing.Instance
 import Language.Sparcl.Typing.TCMonad
@@ -48,7 +49,7 @@ import Language.Sparcl.Pretty as D hiding ((<$>))
 -- import Data.Maybe (isNothing)
 
 import Data.Graph (flattenSCC, stronglyConnComp)
-import Data.List (foldl', nub, zip4, (\\))
+import Data.List (findIndex, foldl', nub, zip4, (\\))
 
 -- import Control.Exception (evaluate)
 -- import           Debug.Trace
@@ -350,6 +351,40 @@ ensureRevTy ty = do
   tryUnify (revTy argTy) ty
   return argTy
 
+-- | Forces a type to the form @m r@.
+ensureInEffect :: Ty -> BodyTy -> TC ()
+ensureInEffect m ty = do
+  argTy <- newMetaTy
+  tryUnify (TyApp m argTy) ty
+
+-- | The goal @EffectR ?m@ shared by the rev* patterns of a binding, if any.
+withRevStarGoal :: [LPat 'Renaming] -> (Maybe Ty -> TC a) -> TC a
+withRevStarGoal ps k
+  | any hasPRevStar ps = do
+      cenv <- asks tcClassEnv
+      unless (M.member nameClassEffectR cenv) $
+        atLocMaybe (locPS ps) $
+          reportError RevStarNoEffectR >> abortTyping
+      m <- TyMetaV <$> newMetaTyVar (arrKi typeKi typeKi)
+      hole <- atLocMaybe (locPS ps) $ newInstGoal (TyCon nameClassEffectR [m])
+      h <- case unLoc hole of
+        InstHole () g ref -> pure (g, ref)
+        _ -> cannotHappen $ text "withRevStarGoal: not a hole"
+      local (\tc -> tc{tcRevStarHole = Just h}) $ k (Just m)
+  | otherwise = local (\tc -> tc{tcRevStarHole = Nothing}) $ k Nothing
+
+-- | A clause with rev* must be the only one in its group.
+checkRevStarGroups :: [(LPat 'TypeCheck, Maybe SrcSpan)] -> TC ()
+checkRevStarGroups pls =
+  forM_ (groupAlts pls) $ \g ->
+    when (length g > 1) $
+      case [l | (_, subs, l) <- g, any isRevStarPart subs] of
+        l : _ -> atLocMaybe l $ reportError RevStarNotAlone
+        [] -> pure ()
+  where
+    isRevStarPart (RevStarPart _ _) = True
+    isRevStarPart (RevPart _) = False
+
 ensureFunTy :: BodyTy -> TC (PolyTy, MultTy, BodyTy)
 ensureFunTy (TyFun m argTy resTy) = pure (argTy, m, resTy)
 ensureFunTy ty = do
@@ -426,6 +461,14 @@ hasPRev (Loc _ p) = go p
     go :: Pat 'Renaming -> Bool
     go (PCon _ ps) = any hasPRev ps
     go (PREV _) = True
+    go _ = False
+
+hasPRevStar :: LPat 'Renaming -> Bool
+hasPRevStar (Loc _ p) = go p
+  where
+    go :: Pat 'Renaming -> Bool
+    go (PCon _ ps) = any hasPRevStar ps
+    go (PREVStar _ _) = True
     go _ = False
 
 checkPatsTyK ::
@@ -558,6 +601,27 @@ checkPatTyWork isUnderRev (Loc loc pat) pmult expected = do
         whenChecking (CheckingMultiplicities x MCLinearity (m2ty m) [one]) $ constrainLessThan m one
 
       return (req, cs, PREV p', bind')
+    go (PREVStar () p) = do
+      when isUnderRev $ do
+        reportError $ Other $ text "rev* patterns cannot be nested in rev or rev* patterns."
+        abortTyping
+
+      h <-
+        asks tcRevStarHole >>= \case
+          Just h -> pure h
+          Nothing -> do
+            reportError $ Other $ text "rev* patterns cannot be used here."
+            abortTyping
+
+      ty <- newMetaTy
+      instantiatePatPoly (revTy ty) expected
+      (req, cs, p', bind) <- checkPatTyWork True p pmult (Check ty)
+      let bind' = map (\(x, t, m) -> (x, revTy t, m)) bind
+
+      forM_ bind' $ \(x, _, m) ->
+        whenChecking (CheckingMultiplicities x MCLinearity (m2ty m) [one]) $ constrainLessThan m one
+
+      return (req, cs, PREVStar h p', bind')
     go (PWild x) = do
       -- this is only possible when pmult is omega
       -- tryUnify pmult (TyMult Omega)
@@ -581,7 +645,7 @@ constrainLessThan (m2ty -> [TyMult Omega]) m2 =
   forM_ (m2ty m2) $ \q -> unify (TyMult Omega) q
 constrainLessThan m1 m2 = addConstraint (msubMult m1 m2)
 
-locPS :: [LPat 'Renaming] -> Maybe SrcSpan
+locPS :: [LPat p] -> Maybe SrcSpan
 locPS [] = Nothing
 locPS ps = Just $ mconcat $ map location ps
 
@@ -788,8 +852,9 @@ checkTy lexp@(Loc loc expr) expectedTy = do
       (slots, resTy) <- alignPatsTy pats eTy
       (pats1, qs, ts, locals) <- expandSlots slots pats
 
-      ((e', umap), pats', bind) <- checkPatsTyK pats1 qs (map Check ts) $ withLocalInsts locals $ do
+      ((e', umap), pats', bind) <- withLocalInsts locals $ withRevStarGoal pats $ \mm -> checkPatsTyK pats1 qs (map Check ts) $ do
         when (any hasPRev pats) $ void $ ensureRevTy resTy
+        forM_ mm $ \m -> ensureInEffect m resTy
         checkTy e (Check resTy)
 
       let xqs = map (\(x, _, q) -> (x, q)) bind
@@ -805,9 +870,10 @@ checkTy lexp@(Loc loc expr) expectedTy = do
       qs <- mapM (const newMetaMult) pats
       qs' <- mapM ty2mult qs
 
-      ((e', retTy, umap), pats', bind) <- checkPatsTyK pats qs' (map Check ts) $ do
+      ((e', retTy, umap), pats', bind) <- withRevStarGoal pats $ \mm -> checkPatsTyK pats qs' (map Check ts) $ do
         res@(_, retTy, _) <- inferTy e
         when (any hasPRev pats) $ void $ ensureRevTy retTy
+        forM_ mm $ \m -> ensureInEffect m retTy
         pure res
 
       let xqs = map (\(x, _, q) -> (x, q)) bind
@@ -820,15 +886,19 @@ checkTy lexp@(Loc loc expr) expectedTy = do
       let (hd, args) = flattenSpine (Loc loc e)
       in  checkSpine hd args expectedTy
     go (InstHole v _ _) = absurd v
+    go (Do v _ _ _) = absurd v
     go (Let1 p e1 e2) = do
       patMult <- ty2mult =<< newMetaMult
       (e1', ty1, umap1) <- inferTyExpandM e1 patMult
 
-      ((e2', umap2), [p'], bind) <- checkPatsTyK [p] [patMult] [Check ty1] $ do
+      ((e2', umap2), [p'], bind) <- withRevStarGoal [p] $ \mm -> checkPatsTyK [p] [patMult] [Check ty1] $ do
         when (hasPRev p) $ do
           -- When p contains rev, we ensure that expectedTy must the form of rev _
           dummy <- newMetaTy
           instantiatePoly (revTy dummy) expectedTy
+        forM_ mm $ \m -> do
+          dummy <- newMetaTy
+          instantiatePoly (TyApp m dummy) expectedTy
         checkTy e2 expectedTy
 
       let xqs = map (\(x, _, q) -> (x, q)) bind
@@ -926,7 +996,7 @@ checkTy lexp@(Loc loc expr) expectedTy = do
 
           -- (as', bindAs, umapAs) <- withVars [ (n,t) | (n,t,_) <- bind ] $ goAs as
 
-          ((as', bindAs, umapAs), [p'], bind) <- checkPatsTyK [p] [omega] [Check tyE] $ do
+          ((as', bindAs, umapAs), [p'], bind) <- withRevStarGoal [] $ \_ -> checkPatsTyK [p] [omega] [Check tyE] $ do
             goAs as
           let xqs = map (\(x, _, q) -> (x, q)) bind
 
@@ -1111,18 +1181,23 @@ checkAltsTy ::
   -> Multiplication
   -> Expected BodyTy
   -> TC ([(LPat 'TypeCheck, Clause 'TypeCheck)], UseMap)
-checkAltsTy alts patTy q bodyTy =
+checkAltsTy alts patTy q bodyTy = do
   -- parallel $ map checkAltTy alts
-  gatherAltUC =<< mapM checkAltTy alts
+  res@(alts', _) <- gatherAltUC =<< mapM checkAltTy alts
+  checkRevStarGroups [(p, Just (location p)) | (p, _) <- alts']
+  pure res
   where
     checkAltTy (pat, c) = do
       -- (pat', bind) <- checkPatTy pat q patTy
       -- (c', umap)   <- withVars [ (n,t) | (n,t,_) <- bind ] $ checkClauseTy c bodyTy
 
-      ((c', umap), [pat'], bind) <- checkPatsTyK [pat] [q] [Check patTy] $ do
+      ((c', umap), [pat'], bind) <- withRevStarGoal [pat] $ \mm -> checkPatsTyK [pat] [q] [Check patTy] $ do
         when (hasPRev pat) $ do
           dummy <- newMetaTy
           instantiatePoly (revTy dummy) bodyTy
+        forM_ mm $ \m -> do
+          dummy <- newMetaTy
+          instantiatePoly (TyApp m dummy) bodyTy
         checkClauseTy c bodyTy
 
       let xqs = map (\(x, _, qq) -> (x, qq)) bind
@@ -1200,8 +1275,10 @@ inferTopDecls ::
   Decls 'Renaming (LDecl 'Renaming)
   -> [Loc (Name, [S.TyBinder 'Renaming], [Loc (CDecl 'Renaming)])]
   -> [Loc (Name, [S.TyBinder 'Renaming], LTy 'Renaming)]
-  -> [Loc (Name, [S.TyBinder 'Renaming], [LTy 'Renaming], [Loc (Name, LTy 'Renaming)], [LDecl 'Renaming])] -- classes
+  -> [Loc (Name, [S.TyBinder 'Renaming], [ParamMode], [LTy 'Renaming], [Loc (Name, LTy 'Renaming)], [LDecl 'Renaming])] -- classes
   -> [Loc (Name, LTy 'Renaming, [LDecl 'Renaming])] -- instances
+  -> [Loc (Name, [S.TyBinder 'Renaming], [LTy 'Renaming], LTy 'Renaming, [LExp 'Renaming])] -- effects
+  -> [Loc (Name, LTy 'Renaming)] -- external values
   -> TC
       ( Decls 'TypeCheck (LDecl 'TypeCheck)
       , [(Name, PolyTy)]
@@ -1210,17 +1287,19 @@ inferTopDecls ::
       , CTypeTable
       , SynTable
       , ClassTable -- classes declared in this module
-      , InstTable -- instances declared in this module
+      , InstTable -- instances declared in this module, or generated by its effect declarations
       , [TypedDefault] -- default methods of the classes declared in this module
       , [TypedInstance] -- instances declared in this module
+      , [TypedEffectInstance] -- instances generated by the effect declarations of this module
       )
-inferTopDecls decls dataDecls typeDecls classDecls instDecls0 = do
+inferTopDecls decls dataDecls typeDecls classDecls instDecls0 effectDecls externals = do
   -- kinds of the type-level declarations
   (declKinds, declsK) <-
     inferTyDeclKinds $
       [TDData l n bs cds | Loc l (n, bs, cds) <- dataDecls]
         ++ [TDSyn l n bs t | Loc l (n, bs, t) <- typeDecls]
-        ++ [TDClass l c bs sups sigs | Loc l (c, bs, sups, sigs, _) <- classDecls]
+        ++ [TDClass l c bs sups sigs | Loc l (c, bs, _, sups, sigs, _) <- classDecls]
+        ++ [TDEffect l r bs hs t | Loc l (r, bs, hs, t, _) <- effectDecls]
 
   let synTable = M.fromList [(n, (vs, t)) | TKSyn n vs t <- declsK]
       typeDecls' = [C.TDecl n vs t | TKSyn n vs t <- declsK]
@@ -1235,12 +1314,14 @@ inferTopDecls decls dataDecls typeDecls classDecls instDecls0 = do
     withCons (M.toList ctypeTable) $ do
       -- classes
       let classesK = [(c, vs, sups, sigs) | TKClass c vs sups sigs <- declsK]
-          defaultsOf c = [n | Loc _ (c', _, _, _, defs) <- classDecls, c' == c, Loc _ (DDef n _) <- defs]
+          defaultsOf c = [n | Loc _ (c', _, _, _, _, defs) <- classDecls, c' == c, Loc _ (DDef n _) <- defs]
+          outParamsOf c = [i | Loc _ (c', _, ms, _, _, _) <- classDecls, c' == c, (i, OutParam) <- zip [0 ..] ms]
           classTable =
             M.fromList
               [ ( c
                 , ClassInfo
                     { ciParams = vs
+                    , ciOutParams = outParamsOf c
                     , ciSupers = map snd sups
                     , ciMethods = [(m, t) | (m, _, t) <- sigs]
                     , ciDefaults = defaultsOf c
@@ -1274,6 +1355,7 @@ inferTopDecls decls dataDecls typeDecls classDecls instDecls0 = do
             checkClassTypes ty
             checkClassApp hd
             checkInstVars ty hd
+            checkOutParamVars hd
           pure $ case hd of
             TyCon c _ -> Just (d, (x, ty), c)
             _ -> Nothing
@@ -1283,8 +1365,30 @@ inferTopDecls decls dataDecls typeDecls classDecls instDecls0 = do
             instClasses = [c | (_, _, c) <- insts]
             instTable = M.fromListWith M.union [(c, M.singleton x ty) | (_, (x, ty), c) <- insts]
 
-        withClassesAndInstances M.empty instTable $
-          withVars (methodTys ++ instTys) $ do
+        externalTys <- forM externals $ \(Loc l (x, lty)) -> atLoc l $ do
+          ty <- convertWrittenTy lty
+          checkClassTypesAt (location lty) ty
+          pure (x, ty)
+
+        -- instances generated by effect declarations
+        effectInsts <-
+          withClassesAndInstances M.empty instTable $
+            withVars (methodTys ++ instTys ++ externalTys) $
+              checkEffectDecls effectDecls declsK
+        let effectInstTys = [(teName e, teType e) | e <- effectInsts]
+            allInstTable =
+              mergeInstTable
+                (M.fromListWith M.union [(teClass e, M.singleton (teName e) (teType e)) | e <- effectInsts])
+                instTable
+
+        -- the generated instances first, so that an overlap is reported at a declared one
+        imported <- asks tcInstEnv
+        checkOverlaps imported $
+          [(teName e, teType e, NoLoc, teClass e) | e <- effectInsts]
+            ++ [(x, ty, l, c) | (Loc l _, (x, ty), c) <- insts]
+
+        withClassesAndInstances M.empty allInstTable $
+          withVars (methodTys ++ instTys ++ effectInstTys ++ externalTys) $ do
             -- superclass instances
             superDicts <- forM (zip instDecls instTys) $ \(Loc l (x, _, _), (_, ty)) ->
               atLoc l $ whenChecking (CheckingSuperclasses x) $ checkSuperInstances ty
@@ -1295,7 +1399,7 @@ inferTopDecls decls dataDecls typeDecls classDecls instDecls0 = do
             -- default methods and instance bodies
             (typedDefaults, typedInsts) <- withVars nts $ do
               typedDefaults <- fmap concat $
-                forM classDecls $ \(Loc _ (c, _, _, _, defs)) ->
+                forM classDecls $ \(Loc _ (c, _, _, _, _, defs)) ->
                   forM [(l, m, pcs) | Loc l (DDef m pcs) <- defs] $ \(l, m, pcs) -> do
                     let polyTy = fromMaybe (cannotHappen $ text "No method type for" <+> ppr m) (lookup m methodTys)
                     pcs' <- checkSigDef l m polyTy pcs
@@ -1323,6 +1427,8 @@ inferTopDecls decls dataDecls typeDecls classDecls instDecls0 = do
                   ++ declKinds
                   ++ methodTys
                   ++ instTys
+                  ++ effectInstTys
+                  ++ externalTys
                   ++ [ (superProjName c i, superProjType c ci i)
                      | (c, ci) <- M.toList classTable
                      , i <- [0 .. length (ciSupers ci) - 1]
@@ -1333,9 +1439,10 @@ inferTopDecls decls dataDecls typeDecls classDecls instDecls0 = do
               , ctypeTable
               , synTable
               , classTable
-              , instTable
+              , allInstTable
               , typedDefaults
               , typedInsts
+              , effectInsts
               )
   where
     checkInstBodies l x ty ids = do
@@ -1398,6 +1505,35 @@ inferTopDecls decls dataDecls typeDecls classDecls instDecls0 = do
               InstVarNotInHead v hd
       _ -> pure ()
 
+    checkOutParamVars hd = case hd of
+      TyCon c ts -> do
+        cenv <- asks tcClassEnv
+        let (ins, outs) = splitClassArgs cenv c ts
+            inVars = concatMap freeTyVars ins :: [TyVar]
+        forM_ (nub (concatMap freeTyVars outs)) $ \v ->
+          unless (v `elem` inVars) $
+            reportError $
+              OutParamVarNotInInputs v hd
+      _ -> pure ()
+
+    -- Instances of a class with output parameters must not overlap: search
+    -- commits to the instance matching the other arguments.
+    checkOverlaps imported own =
+      forM_ (zip [0 :: Int ..] own) $ \(i, (x, ty, l, c)) -> do
+        hd <- instHead ty
+        cenv <- asks tcClassEnv
+        case hd of
+          TyCon _ ts | not (null (snd (splitClassArgs cenv c ts))) -> do
+            let others =
+                  [(y, t) | (j, (y, t, _, c')) <- zip [0 ..] own, j < i, c' == c]
+                    ++ maybe [] M.toList (M.lookup c imported)
+            ys <- filterM (\(_, t) -> instancesOverlap ty t) others
+            unless (null ys) $
+              atLoc l $
+                reportError $
+                  OverlappingInstances hd (x : map fst ys)
+          _ -> pure ()
+
 -- | The type and the Core form of a constructor of data type @n@ with parameters @vs@.
 conTyOf :: Name -> [TyVar] -> ConK -> TC (Name, ConTy, (Name, [Name], [TyConstraint], [Ty]))
 conTyOf n vs con = case con of
@@ -1422,13 +1558,125 @@ conFieldTys :: ConK -> [(SrcSpan, Ty)]
 conFieldTys (ConKNormal _ fields) = fields
 conFieldTys (ConKGADT _ _ _ fields) = map fst fields
 
+-- * Effect declarations
+
+-- | Checks the effect declarations and makes the instances they generate.
+checkEffectDecls ::
+  [Loc (Name, [S.TyBinder 'Renaming], [LTy 'Renaming], LTy 'Renaming, [LExp 'Renaming])]
+  -> [TyDeclK]
+  -> TC [TypedEffectInstance]
+checkEffectDecls effectDecls declsK = fmap concat $
+  forM effectDecls $ \(Loc l (r, _, _, _, us)) ->
+    case [(vs, hs, t) | TKEffect r' vs hs (_, t) <- declsK, r' == r] of
+      [(vs, hs, t)] ->
+        atLoc l $
+          whenChecking (OtherContext (text "the effect declaration of" <+> ppr r)) $
+            checkEffectDecl r vs hs t us
+      _ -> cannotHappen $ text "checkEffectDecls: no kinds for" <+> ppr r
+
+-- | Checks the declaration @effect {{hs}} -> r vs via t using us@.
+checkEffectDecl :: Name -> [TyVar] -> [(SrcSpan, Ty)] -> Ty -> [LExp 'Renaming] -> TC [TypedEffectInstance]
+checkEffectDecl r vs hs t us = do
+  cenv <- asks tcClassEnv
+  forM_ (effectClasses ++ arrowClasses) $ \c ->
+    unless (M.member c cenv) $
+      reportError (EffectNeedsClass c) >> abortTyping
+  forM_ hs $ \(lh, h) -> atLoc lh $ checkClassApp h
+
+  (_, TyQual _ packed) <- skolemize (forAllTy (foldr (TyInstFun . snd) (TyCon nameClassInternalArrowR [t]) hs))
+  (hsSk, hd) <- splitInstArrows <$> normTy packed
+  tSk <- case hd of
+    TyCon _ [t'] -> pure t'
+    _ -> cannotHappen $ text "checkEffectDecl: not an arrow class:" <+> ppr hd
+  ds <- mapM (const newGenName) hsSk
+  let locals = zip ds hsSk
+
+  withLocalInsts locals $ do
+    listed <- forM us $ \u -> atLoc (location u) $ do
+      (c, u') <- checkUsing tSk u
+      pure (c, (location u, u'))
+    forM_ (zip [0 :: Int ..] listed) $ \(i, (c, (lu, _))) ->
+      when (c `elem` map fst (take i listed)) $
+        atLoc lu $
+          reportError (EffectUsingTwice c) >> abortTyping
+    let listedOf c = snd <$> lookup c listed
+
+    arrow <- case listedOf nameClassInternalArrowR of
+      Just e -> pure e
+      Nothing -> case [(c, e) | (c, (_, e)) <- listed] of
+        (c, e) : _ -> arrowField cenv c e
+        [] -> do
+          let goal = TyCon nameClassInternalArrowR [tSk]
+          search locals goal >>= maybe (reportError (NoInstance goal) >> abortTyping) pure
+    inv <- maybe (search locals (TyCon nameClassInternalInvertibleArrowR [tSk])) (pure . Just) (listedOf nameClassInternalInvertibleArrowR)
+    pin <- maybe (search locals (TyCon nameClassInternalPinnableArrowR [tSk])) (pure . Just) (listedOf nameClassInternalPinnableArrowR)
+
+    let effectInst = effectInstName r nameClassEffectR
+        gen c args sups e =
+          TypedEffectInstance
+            { teName = effectInstName r c
+            , teType = forAllTy (foldr (TyInstFun . snd) (TyCon c (TyCon r (map TyVar vs) : args)) hs)
+            , teClass = c
+            , teLocals = locals
+            , teSupers = sups
+            , teArrow = e
+            }
+    pure $
+      gen nameClassEffectR [] [] arrow
+        : gen nameClassLiftableEffectR [t] [effectInst] arrow
+        : [gen nameClassInvertibleEffectR [] [effectInst] e | Just e <- [inv]]
+        ++ [gen nameClassPinnableEffectR [] [effectInst] e | Just e <- [pin]]
+  where
+    effectClasses = [nameClassEffectR, nameClassLiftableEffectR, nameClassInvertibleEffectR, nameClassPinnableEffectR]
+    arrowClasses = [nameClassInternalArrowR, nameClassInternalInvertibleArrowR, nameClassInternalPinnableArrowR]
+
+    forAllTy ty
+      | null vs = ty
+      | otherwise = TyForAll vs (TyQual [] ty)
+
+    -- An expression after using.
+    checkUsing tSk u = do
+      ((u', ty, _), goals) <- gatherInstGoals $ inferTyExpandM u omega
+      ty' <- normTy ty
+      case ty' of
+        TyCon c [a] | c `elem` arrowClasses -> do
+          tryUnify a tSk
+          solveInstGoals (ReportAtTopLevel True) goals
+          pure (c, u')
+        _ -> reportError (EffectUsingNotArrow ty') >> abortTyping
+
+    -- The InternalArrowR field of an instance of a subclass.
+    arrowField cenv c e = case M.lookup c cenv of
+      Just ci
+        | Just i <- findIndex isArrowClass (ciSupers ci) ->
+            let l = location e
+            in  pure $ Loc l (App (Loc l (Var (superProjName c i, superProjType c ci i))) (ExplicitArg e))
+      _ -> cannotHappen $ text "checkEffectDecl: no superclass InternalArrowR in" <+> ppr c
+      where
+        isArrowClass (TyCon c' _) = c' == nameClassInternalArrowR
+        isArrowClass _ = False
+
+    search locals goal = do
+      g <- makeInstGoal locals goal
+      res <- searchInstGoal g
+      case res of
+        SFound e gs -> do
+          solveInstGoals (ReportAtTopLevel True) gs
+          pure (Just e)
+        SNoInstance _ -> pure Nothing
+        SAmbiguous ty ns -> reportError (AmbiguousInstances ty ns) >> abortTyping
+        STooDeep ty -> reportError (InstSearchTooDeep ty) >> abortTyping
+        SStuck -> reportError (AmbiguousInstGoal goal) >> abortTyping
+
 -- * Kinds of type-level declarations
 
--- | A written data type, synonym or class declaration.
+-- | A written data type, synonym, class or effect declaration.
 data TyDecl
   = TDData !SrcSpan !Name ![S.TyBinder 'Renaming] ![Loc (CDecl 'Renaming)]
   | TDSyn !SrcSpan !Name ![S.TyBinder 'Renaming] !(LTy 'Renaming)
   | TDClass !SrcSpan !Name ![S.TyBinder 'Renaming] ![LTy 'Renaming] ![Loc (Name, LTy 'Renaming)]
+  | -- | effect, parameters, hypotheses, the type after via
+    TDEffect !SrcSpan !Name ![S.TyBinder 'Renaming] ![LTy 'Renaming] !(LTy 'Renaming)
 
 -- | A type-level declaration converted with its kinds fixed.
 data TyDeclK
@@ -1438,6 +1686,8 @@ data TyDeclK
     TKSyn !Name ![TyVar] !Ty
   | -- | class, parameters, superclasses, method signatures
     TKClass !Name ![TyVar] ![(SrcSpan, Ty)] ![(Name, SrcSpan, Ty)]
+  | -- | effect, parameters, hypotheses, the type after via
+    TKEffect !Name ![TyVar] ![(SrcSpan, Ty)] !(SrcSpan, Ty)
 
 -- | A converted constructor: normal, or GADT-style (result, existentials, fields with multiplicities).
 data ConK
@@ -1448,11 +1698,13 @@ tyDeclName :: TyDecl -> Name
 tyDeclName (TDData _ n _ _) = n
 tyDeclName (TDSyn _ n _ _) = n
 tyDeclName (TDClass _ n _ _ _) = n
+tyDeclName (TDEffect _ n _ _ _) = n
 
 tyDeclBinders :: TyDecl -> [S.TyBinder 'Renaming]
 tyDeclBinders (TDData _ _ bs _) = bs
 tyDeclBinders (TDSyn _ _ bs _) = bs
 tyDeclBinders (TDClass _ _ bs _ _) = bs
+tyDeclBinders (TDEffect _ _ bs _ _) = bs
 
 -- | The type-level names a declaration refers to.
 tyDeclRefs :: TyDecl -> [Name]
@@ -1460,6 +1712,7 @@ tyDeclRefs d = nub $ concatMap surfaceTyConNames $ case d of
   TDData _ _ _ cds -> concat [conTys cd | Loc _ cd <- cds]
   TDSyn _ _ _ t -> [t]
   TDClass _ _ _ sups sigs -> sups ++ [t | Loc _ (_, t) <- sigs]
+  TDEffect _ _ _ hs t -> hs ++ [t]
   where
     conTys (NormalC _ tys) = tys
     conTys (GeneralC _ t) = [t]
@@ -1497,6 +1750,7 @@ inferTyDeclGroup grp = do
     vs <- mapM binderTyVar (tyDeclBinders d)
     res <- case d of
       TDSyn {} -> newMetaKind
+      TDEffect {} -> pure (arrKi typeKi typeKi)
       _ -> pure typeKi
     pure (d, vs, res, foldr (arrKi . tyVarKind) res vs)
   let nameKinds = [(tyDeclName d, k) | (d, _, _, k) <- heads]
@@ -1516,6 +1770,10 @@ inferTyDeclBody d vs res = case d of
     sups' <- forM sups $ \s -> (location s,) <$> ty2tyAt env typeKi s
     sigs' <- forM sigs $ \(Loc _ (m, t)) -> (m,location t,) <$> ty2tyAt env typeKi t
     pure $ TKClass c vs sups' sigs'
+  TDEffect _ r _ hs t -> do
+    hs' <- forM hs $ \h -> (location h,) <$> ty2tyAt env typeKi h
+    t' <- ty2tyAt env (arrKi typeKi (arrKi typeKi typeKi)) t
+    pure $ TKEffect r vs hs' (location t, t')
   where
     env = M.fromList [(x, v) | v@(BoundTv x _) <- vs]
 
@@ -1555,6 +1813,11 @@ zonkTyDeclK (TKClass c vs sups sigs) =
     <$> mapM zonkTyVarKind vs
     <*> mapM (\(l, t) -> (l,) <$> zonkKinds t) sups
     <*> mapM (\(m, l, t) -> (m,l,) <$> zonkKinds t) sigs
+zonkTyDeclK (TKEffect r vs hs (l, t)) =
+  TKEffect r
+    <$> mapM zonkTyVarKind vs
+    <*> mapM (\(l', h) -> (l',) <$> zonkKinds h) hs
+    <*> ((l,) <$> zonkKinds t)
 
 inferMutual ::
   Bool --
@@ -1564,7 +1827,7 @@ inferMutual isTopLevel decls = do
   let names = [n | Loc _ (DDef n _) <- decls]
   let defs = [(loc, n, pcs) | Loc loc (DDef n pcs) <- decls]
   sigMap <- fmap M.fromList $
-    forM [(n, t) | Loc _ (DSig n t) <- decls] $ \(n, t) -> do
+    forM [(n, t) | Loc _ (DSig _ n t) <- decls] $ \(n, t) -> do
       ty <- convertWrittenTy t
       checkClassTypesAt (location t) ty
       pure (n, ty)
@@ -1580,7 +1843,7 @@ inferMutual isTopLevel decls = do
           Nothing -> do
             bodyTy <- newMetaTy
             (args, resTy) <- alignPatsTy (firstPats pcs) bodyTy
-            ((pcs', umap), cs) <- gatherConstraint $ gatherAltUC =<< mapM (checkTyPC loc args resTy) pcs
+            ((pcs', umap), cs) <- gatherConstraint $ checkTyPCs loc args resTy pcs
             pure ((n, loc, Left (cs, bodyTy), pcs'), raiseUse omega umap)
           Just polyTy -> do
             -- defer escape check
@@ -1722,6 +1985,18 @@ firstPats ((ps, _) : _) = ps
 firstPats _ = error "Cannot happen."
 
 -- | Checks a clause of a definition against the slots and the result type.
+-- | Checks the clauses of a definition.
+checkTyPCs ::
+  SrcSpan
+  -> [Slot]
+  -> BodyTy
+  -> [([LPat 'Renaming], Clause 'Renaming)]
+  -> TC ([([LPat 'TypeCheck], Clause 'TypeCheck)], UseMap)
+checkTyPCs loc slots resTy pcs = do
+  res@(pcs', _) <- gatherAltUC =<< mapM (checkTyPC loc slots resTy) pcs
+  checkRevStarGroups [(makeTuplePatS ps, Just (fromMaybe loc (locPS ps))) | (ps, _) <- pcs']
+  pure res
+
 checkTyPC ::
   SrcSpan
   -> [Slot]
@@ -1731,8 +2006,9 @@ checkTyPC ::
 checkTyPC loc slots resTy (ps0, c) = atLoc loc $ do
   (ps, muls, tys, locals) <- expandSlots slots ps0
 
-  ((c', umap), ps', bind) <- checkPatsTyK ps muls (map Check tys) $ withLocalInsts locals $ do
+  ((c', umap), ps', bind) <- withLocalInsts locals $ withRevStarGoal ps0 $ \mm -> checkPatsTyK ps muls (map Check tys) $ do
     when (any hasPRev ps) $ void $ ensureRevTy resTy
+    forM_ mm $ \m -> ensureInEffect m resTy
     checkClauseTy c (Check resTy)
 
   let umap' = raiseUse omega umap
@@ -1752,7 +2028,7 @@ checkSigDefBody loc polyTy pcs = do
   (skVars, TyQual given bodyTy) <- skolemize polyTy
 
   (args, resTy) <- alignPatsTy (firstPats pcs) bodyTy
-  ((pcs', umap), cs) <- gatherConstraint $ gatherAltUC =<< mapM (checkTyPC loc args resTy) pcs
+  ((pcs', umap), cs) <- gatherConstraint $ checkTyPCs loc args resTy pcs
 
   pure (pcs', umap, (skVars, given, cs))
 

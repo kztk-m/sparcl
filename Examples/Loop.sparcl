@@ -35,11 +35,6 @@ representation and Peano representation of natural numbers
 data Either a b = Left a 
                 | Right b 
 
-def invert h = 
-    case unlift h of 
-      (f, g) -> lift g f 
-    end  
-
 
 def fst (a, _) = a 
 def snd (_, b) = b 
@@ -73,7 +68,7 @@ def trace h a =
     let rev (a1, a2) <- unsafeDup a in 
     let rev (b1, n)  <- go (h (rev Left a1)) in 
     let rev Left b2   <- h (goN a2 n) in 
-        invert unsafeDup (rev (b1, b2)) 
+        invertE unsafeDup (rev (b1, b2))
     where
         -- NB: currently, scoped type variables are not supported.
         -- sig go : rev (Either b x) -o rev (b, Nat)

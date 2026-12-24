@@ -1,0 +1,36 @@
+-- Arrows over the contents of rev, from which effect declarations build
+-- effects.
+
+module Base.Internal where
+
+-- A function and its inverse. That they are inverse is not checked.
+data Bij a b = Bij (a -> b) (b -> a)
+
+class InternalArrowR arr where
+  sig internalArr : Bij a b -> arr a b
+  sig internalComp : arr a b -> arr b c -> arr a c
+  sig internalFirst : arr a b -> arr (a, x) (b, x)
+end
+
+class InternalInvertibleArrowR arr extends InternalArrowR arr where
+  sig internalInvert : arr a b -> arr b a
+end
+
+class InternalPinnableArrowR arr extends InternalArrowR arr where
+  sig internalPin : (s -> arr a b) -> arr (s, a) (s, b)
+end
+
+instance InternalArrowR Bij where
+  def internalArr b = b
+  def internalComp (Bij f g) (Bij h k) = Bij (\x -> h (f x)) (\z -> g (k z))
+  def internalFirst (Bij f g) = Bij (\(a, x) -> (f a, x)) (\(b, x) -> (g b, x))
+end
+
+instance InternalInvertibleArrowR Bij where
+  def internalInvert (Bij f g) = Bij g f
+end
+
+instance InternalPinnableArrowR Bij where
+  def internalPin h =
+    Bij (\(s, a) -> case h s of Bij f _ -> (s, f a) end) (\(s, b) -> case h s of Bij _ g -> (s, g b) end)
+end

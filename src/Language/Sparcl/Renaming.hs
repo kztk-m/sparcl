@@ -201,6 +201,8 @@ renameExp level localnames (Loc loc expr) = first (Loc loc) <$> go expr
       (as', er', fvs) <- goAs level localnames as er
       return (RDO as' er', fvs)
 
+    go (Do () k ss e0) = first unLoc <$> renameExp level localnames (expandDo k ss e0)
+
     goAs :: DBLevel -> LocalNames -> [(LPat 'Parsing, LExp 'Parsing)] -> LExp 'Parsing
             -> Renaming ([(LPat 'Renaming, LExp 'Renaming)] , LExp 'Renaming, FreeVars)
     goAs lv lns [] er = do
@@ -283,12 +285,32 @@ rearrangeOp loc level localnames op exp1 exp2 = do
 
 
 
+-- | Expands do into bind of Monad, and rdo into bindR of EffectR. A statement
+--   e is bound to _ in do, and to rev* () in rdo.
+expandDo :: DoKind -> [(Maybe (LPat 'Parsing), LExp 'Parsing)] -> LExp 'Parsing -> LExp 'Parsing
+expandDo k ss e0 = foldr stmt e0 ss
+  where
+    stmt (mp, e) rest =
+      let l = location e <> location rest
+          p = case mp of
+            Just p' -> p'
+            Nothing -> discard (location e)
+          bindE = Loc (location e) (Var (BuiltIn bindName))
+      in  Loc l $ App (Loc l (App bindE (ExplicitArg e))) (ExplicitArg (Loc l (Abs [p] rest)))
+
+    bindName = case k of
+      DoMonad -> nameBind
+      DoEffectR -> nameBindR
+
+    discard l = case k of
+      DoMonad -> Loc l (PWild ())
+      DoEffectR -> Loc l (PREVStar () (Loc l (PCon (BuiltIn nameUnit) [])))
+
 renameAlt :: DBLevel -> LocalNames -> (LPat 'Parsing, Clause 'Parsing)
              -> Renaming ((LPat 'Renaming, Clause 'Renaming), FreeVars)
 renameAlt level localnames (p, c) = do
   checkNoInstPat p
-  when (not (hasRev $ unLoc p) && hasWith c) $
-    throwError (location p, text "Unidirectional patterns cannot have `with'-clause")
+  checkWithClause (location p) [p] c
   renamePat level localnames S.empty p $ \p' level' localnames' bvP -> do
     (c', fv) <- renameClause level' localnames' c
     return ((p', c'), fv S.\\ bvP)
@@ -314,7 +336,7 @@ renameLocalDeclsWork
 renameLocalDeclsWork _ _ _ (HDecls v _) _ = absurd v
 renameLocalDeclsWork level' localnames currnames (Decls _ decls) cont = do
   let defs = [ (loc, unBare n, pcs)  | Loc loc (DDef n pcs) <- decls ]
-  let sigs = [ (loc, unBare n, t)    | Loc loc (DSig n t) <- decls ]
+  let sigs = [ (loc, unBare n, t)    | Loc loc (DSig _ n t) <- decls ]
   let fixs = [ (loc, unBare n, p, a) | Loc loc (DFixity n p a) <- decls ]
 
   let localnames' = M.union currnames localnames
@@ -350,7 +372,7 @@ renameLocalDeclsWork level' localnames currnames (Decls _ decls) cont = do
     insertSigs _sigs [] = [] -- sigs must be []
     insertSigs sigs (defs:defss) =
       let (sigs1, sigs2) = partition (`definedInDefs` defs) sigs
-      in ([Loc loc (DSig n t) | (loc, n, t) <- sigs1] ++ defs) : insertSigs sigs2 defss
+      in ([Loc loc (DSig Ordinary n t) | (loc, n, t) <- sigs1] ++ defs) : insertSigs sigs2 defss
 
     definedInDefs (_, n, _) defs = n `elem` [ nm | Loc _ (DDef nm _) <- defs ]
 
@@ -372,8 +394,7 @@ renameDefClauses level localnames loc n pcs = do
       throwError (loc, text "Function" <+> ppr n <+> text "has instance patterns {{...}} at different argument positions.")
 
     (pcs', fvs) <- fmap unzip $ forM pcs $ \(ps, c) -> do
-      when (all (not . hasRev . unLoc) ps && hasWith c) $
-        throwError (loc, text "Unidirectional patterns cannot have `with'-clause")
+      checkWithClause loc ps c
       renamePats level localnames S.empty ps $ \ps' level' localnames' fvP -> do
         (c', fvc) <- renameClause level' localnames' c
         return ((ps',c'), fvc S.\\ fvP)
@@ -409,15 +430,33 @@ checkNoInstPat (Loc loc pat) =
     PInst _   -> throwError (loc, text "An instance pattern {{...}} can only appear as an argument pattern of a function.")
     PCon _ ps -> mapM_ checkNoInstPat ps
     PREV p    -> checkNoInstPat p
+    PREVStar _ p -> checkNoInstPat p
     _         -> return ()
 
+
+-- | Checks where a `with'-clause is allowed.
+checkWithClause :: SrcSpan -> [LPat 'Parsing] -> Clause 'Parsing -> Renaming ()
+checkWithClause loc ps c = when (hasWith c) $ do
+  when (any (hasRevStar . unLoc) ps) $
+    throwError (loc, text "A clause with rev* patterns cannot have a `with'-clause.")
+  unless (any (hasRev . unLoc) ps) $
+    throwError (loc, text "Unidirectional patterns cannot have `with'-clause")
 
 hasRev :: Pat p -> Bool
 hasRev (PVar _)    = False
 hasRev (PREV _)    = True
+hasRev (PREVStar _ p) = hasRev (unLoc p)
 hasRev (PCon _ ps) = any (hasRev . unLoc) ps
 hasRev (PWild _)   = False
 hasRev (PInst p)   = hasRev (unLoc p)
+
+hasRevStar :: Pat p -> Bool
+hasRevStar (PVar _)       = False
+hasRevStar (PREV p)       = hasRevStar (unLoc p)
+hasRevStar (PREVStar _ _) = True
+hasRevStar (PCon _ ps)    = any (hasRevStar . unLoc) ps
+hasRevStar (PWild _)      = False
+hasRevStar (PInst p)      = hasRevStar (unLoc p)
 
 hasWith :: Clause p -> Bool
 hasWith (Clause _ _ (Just _)) = True
@@ -447,46 +486,55 @@ renameTopDecls ::
                [Loc (Name, [TyBinder 'Renaming], LTy 'Renaming)],
                [Loc ClassDeclR],
                [Loc InstDeclR],
+               [Loc EffectDeclR],
                BoundVars,
-               OpTable)
+               OpTable,
+               ([Loc (Name, LTy 'Renaming)], [Loc Name])) -- external values and types
 renameTopDecls _ (HDecls v _) = absurd v
 renameTopDecls currentModule (Decls _ topdecls) = do
-  let decls = [ Loc loc d | Loc loc (DDecl d) <- topdecls ]
+  let allDecls = [ Loc loc d | Loc loc (DDecl d) <- topdecls ]
+  let extSigs = [ (loc, unBare n, t) | Loc loc (DSig External n t) <- allDecls ]
+  let decls = [ d | d <- allDecls, not (isExternalSig (unLoc d)) ]
   let defs = [ (loc, unBare n, pcs)  | Loc loc (DDef n pcs) <- decls ]
 
   let dataDecls = [ (loc, unBare n, bs, cds) |
-                    Loc loc (DData n bs cds) <- topdecls ]
+                    Loc loc (DData _ n bs cds) <- topdecls ]
+  let extTypes = [ Loc loc (toOrig (unBare n)) | Loc loc (DData External n _ _) <- topdecls ]
   let typeDecls = [ (loc, unBare n, bs, ty) | Loc loc (DType n bs ty) <- topdecls ]
 
   let classDecls = [ (loc, unBare c, xs, sups, declList cds) |
                      Loc loc (DClass c xs sups cds) <- topdecls ]
   let instDecls = [ (loc, maybe (System (NInstance k)) unBare mx, ty, declList ids) |
                     (k, Loc loc (DInst mx ty ids)) <- zip [0..] [ d | d@(Loc _ DInst {}) <- topdecls ] ]
+  let effectDecls = [ (loc, hs, unBare r, bs, t, us) | Loc loc (DEffect hs r bs t us) <- topdecls ]
 
   let ns  = [ n | (_, n, _) <- defs ]
+  let extNames = [ (loc, n) | (loc, n, _) <- extSigs ]
 
-  let methods = [ (l, unBare n) | (_, _, _, _, cds) <- classDecls, Loc l (DSig n _) <- cds ]
+  let methods = [ (l, unBare n) | (_, _, _, _, cds) <- classDecls, Loc l (DSig _ n _) <- cds ]
   let namedInsts = [ (loc, unBare x) | Loc loc (DInst (Just x) _ _) <- topdecls ]
 
   let conName (NormalC c _)      = c
       conName (GeneralC c _) = c
   let names = ns
+              ++ map snd extNames
               ++ [ n | (_, n, _, _) <- dataDecls ]
               ++ [ unBare n | (_, _, _, cds) <- dataDecls, n <- map (conName . unLoc) cds ]
               ++ [ n | (_, n, _, _) <- typeDecls ]
               ++ [ c | (_, c, _, _, _) <- classDecls ]
               ++ map snd methods
               ++ [ n | (_, n, _, _) <- instDecls ]
+              ++ [ r | (_, _, r, _, _, _) <- effectDecls ]
   -- FIXME: check there is no overlaps in names.
-  -- For now, only methods and named instances are checked.
-  let valueNames = [ (loc, n) | (loc, n, _) <- defs ] ++ methods ++ namedInsts
-  forM_ (methods ++ namedInsts) $ \(loc, n) ->
+  -- For now, only methods, named instances and external values are checked.
+  let valueNames = [ (loc, n) | (loc, n, _) <- defs ] ++ methods ++ namedInsts ++ extNames
+  forM_ (methods ++ namedInsts ++ extNames) $ \(loc, n) ->
     when (length (filter ((== n) . snd) valueNames) > 1) $
       throwError (loc, text "Duplicate definition of" <+> ppr n)
 
   -- fixity declarations in class bodies
   classOpTable <- fmap (M.fromList . concat) $ forM classDecls $ \(_, c, _, _, cds) -> do
-    let ms = [ unBare n | Loc _ (DSig n _) <- cds ]
+    let ms = [ unBare n | Loc _ (DSig _ n _) <- cds ]
     forM [ (l, unBare n, p, a) | Loc l (DFixity n p a) <- cds ] $ \(l, n, p, a) -> do
       unless (n `elem` ms) $
         throwError (l, text "Fixity declaration in class" <+> ppr c <+> text "is allowed only for its methods:" <+> ppr n)
@@ -500,7 +548,8 @@ renameTopDecls currentModule (Decls _ topdecls) = do
   let ns' = [ toOrig n | n <- ns ]
   let level' = length ns
 
-  let currnames = foldr (uncurry M.insert) M.empty $ zip ns ns'
+  let currnames = foldr (uncurry M.insert) M.empty $
+                    zip ns ns' ++ [ (n, toOrig n) | (_, n) <- extNames ]
 
 
   local (\rnEnv -> rnEnv { rnNameTable = M.unionWith S.union nameTbl (rnNameTable rnEnv),
@@ -526,24 +575,35 @@ renameTopDecls currentModule (Decls _ topdecls) = do
           return $ Loc cloc $ GeneralC (toOrig $ unBare c) ty'
       return $ Loc loc (toOrig n, bs', cdecls')
 
+    extSigs' <- forM extSigs $ \(loc, n, t) -> do
+      t' <- renameTy 0 M.empty t
+      return $ Loc loc (toOrig n, t')
+
     renameLocalDeclsWork level' M.empty currnames (Decls () decls) $ \ds' _ _ _boundVars _ opTable ->
       local (\rnEnv -> rnEnv { rnOpTable = M.union opTable (rnOpTable rnEnv) }) $ do
         classDecls' <- mapM renameClassDecl classDecls
         instDecls'  <- mapM renameInstDecl instDecls
+        effectDecls' <- mapM renameEffectDecl effectDecls
         return (ds',
                 dataDecls',
                 typeDecls',
                 classDecls',
                 instDecls',
+                effectDecls',
                 S.fromList $ map toOrig names,
-                M.union opTable classOpTable)
+                M.union opTable classOpTable,
+                (extSigs', extTypes))
   where
     toOrig n = Original currentModule n (Bare n)
+
+    isExternalSig (DSig External _ _) = True
+    isExternalSig _                   = False
 
     declList (Decls _ ds)  = ds
     declList (HDecls v _) = absurd v
 
-    renameClassDecl (loc, c, bs, sups, cds) = do
+    renameClassDecl (loc, c, mbs, sups, cds) = do
+      let (modes, bs) = unzip mbs
       let xs  = binderBases bs
       let xs' = zipWith Alpha [0..] xs
       bs' <- renameTyBinders bs xs'
@@ -552,7 +612,7 @@ renameTopDecls currentModule (Decls _ topdecls) = do
 
       sups' <- forM sups $ renameTy lv nm
 
-      let sigs = [ (l, unBare n, t) | Loc l (DSig n t) <- cds ]
+      let sigs = [ (l, unBare n, t) | Loc l (DSig _ n t) <- cds ]
       let ms   = [ n | (_, n, _) <- sigs ]
       sigs' <- forM sigs $ \(l, n, t) -> do
         t' <- renameTy lv nm t
@@ -568,13 +628,13 @@ renameTopDecls currentModule (Decls _ topdecls) = do
         (pcs', _) <- renameDefClauses 0 M.empty l n pcs
         return $ Loc l (DDef (toOrig n) pcs')
 
-      return $ Loc loc (toOrig c, bs', sups', sigs', dms')
+      return $ Loc loc (toOrig c, bs', modes, sups', sigs', dms')
 
     renameInstDecl (loc, n, ty, ids) = do
       ty' <- renameTy 0 M.empty ty
 
       forM_ ids $ \case
-        Loc l (DSig _ _) ->
+        Loc l DSig {} ->
           throwError (l, text "A signature declaration is not allowed in an instance declaration.")
         Loc l DFixity {} ->
           throwError (l, text "A fixity declaration is not allowed in an instance declaration.")
@@ -590,8 +650,22 @@ renameTopDecls currentModule (Decls _ topdecls) = do
 
       return $ Loc loc (toOrig n, ty', ims')
 
--- | Renamed class: name, parameters, superclasses, method sigs, default methods.
-type ClassDeclR = (Name, [TyBinder 'Renaming], [LTy 'Renaming], [Loc (Name, LTy 'Renaming)], [LDecl 'Renaming])
+    renameEffectDecl (loc, hs, r, bs, t, us) = do
+      let tyns  = binderBases bs
+      let tyns' = zipWith Alpha [0..] tyns
+      let nm = M.fromList $ zip tyns tyns'
+      bs' <- renameTyBinders bs tyns'
+      hs' <- mapM (renameTy (length tyns) nm) hs
+      t'  <- renameTy (length tyns) nm t
+      us' <- mapM (fmap fst . renameExp 0 M.empty) us
+      return $ Loc loc (toOrig r, bs', hs', t', us')
+
+-- | Renamed effect declaration.
+type EffectDeclR = (Name, [TyBinder 'Renaming], [LTy 'Renaming], LTy 'Renaming, [LExp 'Renaming])
+
+-- | Renamed class: name, parameters, their modes, superclasses, method sigs,
+--   default methods.
+type ClassDeclR = (Name, [TyBinder 'Renaming], [ParamMode], [LTy 'Renaming], [Loc (Name, LTy 'Renaming)], [LDecl 'Renaming])
 
 binderBases :: [TyBinder 'Parsing] -> [NameBase]
 binderBases = map (unBare . tyBinderName)
@@ -738,6 +812,8 @@ renamePat1 level localnames boundVars (Loc loc pat) cont =
     --     k (PBang <$> p') queue level' localnames' boundVars'
     go (PREV p) k =
       k (PREV <$> fillLater) [p] level localnames boundVars
+    go (PREVStar () p) k =
+      k (PREVStar () <$> fillLater) [p] level localnames boundVars
     go (PInst p) k =
       renamePat1 level localnames boundVars p $ \p' queue level' localnames' boundVars' ->
         k (PInst <$> p') queue level' localnames' boundVars'

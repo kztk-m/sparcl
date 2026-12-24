@@ -123,10 +123,11 @@ tuplePat =
 pat :: (Monad m) => P m (LPat 'Parsing)
 pat = do
   s <- getSrcLoc
-  m <- P.optional (keyword "rev")
+  -- rev* first: keyword "rev" also accepts the prefix of "rev*".
+  m <- P.optional ((PREVStar () <$ revStar) <|> (PREV <$ keyword "rev"))
   p <- appPat
   case m of
-    Just _ -> return $ Loc (s <> location p) $ PREV p
+    Just f -> return $ Loc (s <> location p) $ f p
     Nothing -> return p
 
 appPat :: (Monad m) => P m (LPat 'Parsing)
@@ -384,7 +385,7 @@ topDecls :: (Monad m) => P m (Decls 'Parsing (Loc (TopDecl 'Parsing)))
 topDecls = Decls () <$> P.many topDecl
 
 topDecl :: (Monad m) => P m (Loc (TopDecl 'Parsing))
-topDecl = typeDecl <|> dataDecl <|> (fmap DDecl <$> localDecl) <|> classDecl <|> instanceDecl
+topDecl = typeDecl <|> dataDecl <|> externalDecl <|> (fmap DDecl <$> localDecl) <|> classDecl <|> instanceDecl <|> effectDecl
   where
     tyLHS = do
       c <- L.lexeme sp conName
@@ -398,13 +399,24 @@ topDecl = typeDecl <|> dataDecl <|> (fmap DDecl <$> localDecl) <|> classDecl <|>
       where
         normalDecl c bs = do
           void $ symbol "="
-          DData c bs <$> (P.try cdecl <|> gadtCDecl bs) `P.sepBy1` symbol "|"
+          DData Ordinary c bs <$> (P.try cdecl <|> gadtCDecl bs) `P.sepBy1` symbol "|"
 
         gadtDecl c bs = do
           void $ keyword "where"
           cs <- P.many (keyword "sig" *> gadtCDecl bs)
           void $ keyword "end"
-          return $ DData c bs cs
+          return $ DData Ordinary c bs cs
+
+    -- external sig x : t / external data T x1 ... xn
+    externalDecl = loc $ do
+      void $ keyword "external"
+      externalData <|> externalSig
+      where
+        externalData = do
+          void $ keyword "data"
+          (c, bs) <- tyLHS
+          return $ DData External c bs []
+        externalSig = DDecl . unLoc <$> sigDecl External
 
     gadtCDecl bs = do
       start <- getSrcLoc
@@ -436,7 +448,7 @@ localDecl = localDeclWith introForAll
 
 -- | 'localDecl' whose signatures are quantified by the given function.
 localDeclWith :: (Monad m) => (LTy 'Parsing -> LTy 'Parsing) -> P m (LDecl 'Parsing)
-localDeclWith quant = defDecl <|> sigDeclWith quant <|> fixityDecl
+localDeclWith quant = defDecl <|> sigDeclWith Ordinary quant <|> fixityDecl
 
 defDecl :: (Monad m) => P m (LDecl 'Parsing)
 defDecl = do
@@ -468,18 +480,18 @@ defBody = do
   c <- clause
   return (ps, c)
 
-sigDecl :: (Monad m) => P m (LDecl 'Parsing)
-sigDecl = sigDeclWith introForAll
+sigDecl :: (Monad m) => Linkage -> P m (LDecl 'Parsing)
+sigDecl lk = sigDeclWith lk introForAll
 
-sigDeclWith :: (Monad m) => (LTy 'Parsing -> LTy 'Parsing) -> P m (LDecl 'Parsing)
-sigDeclWith quant = do
+sigDeclWith :: (Monad m) => Linkage -> (LTy 'Parsing -> LTy 'Parsing) -> P m (LDecl 'Parsing)
+sigDeclWith lk quant = do
   start <- getSrcLoc
   void $ keyword "sig"
   x <- varOpName
   sp
   void $ symbol ":"
   t <- quant <$> typeExpr
-  return (Loc (start <> location t) $ DSig x t)
+  return (Loc (start <> location t) $ DSig lk x t)
 
 fixityDecl :: (Monad m) => P m (LDecl 'Parsing)
 fixityDecl = do
@@ -546,7 +558,16 @@ funExpr =
               e <- expr
               return $ Loc (startLoc <> location e) $ RDO as e
           )
+      <|> ( do
+              k <- (DoEffectR <$ keyword "rdo") <|> (DoMonad <$ keyword "do")
+              ss <- doStatement `P.sepEndBy` semicolon
+              void $ keyword "in"
+              e <- expr
+              return $ Loc (startLoc <> location e) $ Do () k ss e
+          )
       <|> appExpr
+  where
+    doStatement = P.try ((\(p, e) -> (Just p, e)) <$> assignment) <|> ((Nothing,) <$> expr)
 
 appExpr :: (Monad m) => P m (LExp 'Parsing)
 appExpr =
@@ -717,10 +738,29 @@ classDecl :: (Monad m) => P m (Loc (TopDecl 'Parsing))
 classDecl = loc $ do
   void $ keyword "class"
   c <- L.lexeme sp conName
-  bs <- P.many tyBinder
+  bs <- P.many classBinder
   sups <- fromMaybe [] <$> P.optional (keyword "extends" *> appTy `P.sepBy1` comma)
-  d <- whereClauseWith (introForAllExcept (map tyBinderName bs))
+  d <- whereClauseWith (introForAllExcept (map (tyBinderName . snd) bs))
   return $ DClass c bs sups d
+  where
+    classBinder = P.try (parens outBinder) <|> ((InParam,) <$> tyBinder)
+    outBinder = do
+      void $ keyword "out"
+      x <- L.lexeme sp varName
+      mk <- P.optional (symbol ":" *> kindExpr)
+      return (OutParam, TyBinder x mk)
+
+-- effect {{H1}} -> ... -> {{Hk}} -> R a1 ... an via T [using e1, ..., em]
+effectDecl :: (Monad m) => P m (Loc (TopDecl 'Parsing))
+effectDecl = loc $ do
+  void $ keyword "effect"
+  hs <- P.many (instBraces typeExpr <* rightArrow)
+  r <- L.lexeme sp conName
+  bs <- P.many tyBinder
+  void $ keyword "via"
+  t <- appTy
+  us <- fromMaybe [] <$> P.optional (keyword "using" *> expr `P.sepBy1` comma)
+  return $ DEffect hs r bs t us
 
 -- instance [x :] {{S1}} -> ... -> C t1 ... tn [where ... end]
 instanceDecl :: (Monad m) => P m (Loc (TopDecl 'Parsing))

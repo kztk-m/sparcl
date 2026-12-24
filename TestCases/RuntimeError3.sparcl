@@ -1,0 +1,5 @@
+import Base.Memory
+
+-- Should cause a runtime error: the heap is not empty at the end of runMem.
+sig err : MArray Int
+def err = runMem (fwdMem (unliftE (newMArray eqInt 3 0)) ())

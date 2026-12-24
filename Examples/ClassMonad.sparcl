@@ -1,0 +1,63 @@
+-- Functor, Applicative and Monad of Base.
+
+data Maybe a = Nothing | Just a
+
+instance Functor Maybe where
+    def fmap _ Nothing = Nothing
+           | f (Just x) = Just (f x)
+end
+
+instance Applicative Maybe where
+    def pure x = Just x
+    def (<*>) (Just f) (Just x) = Just (f x)
+            | _ _ = Nothing
+end
+
+instance Monad Maybe where
+    def bind Nothing _ = Nothing
+           | (Just x) k = k x
+end
+
+-- state passing
+data State s a = State (s -> (a, s))
+
+sig runState : State s a -> s -> (a, s)
+def runState (State f) = f
+
+instance Functor (State s) where
+    def fmap f m = State (\s -> case runState m s of (a, s1) -> (f a, s1) end)
+end
+
+instance Applicative (State s) where
+    def pure x = State (\s -> (x, s))
+    def (<*>) mf mx = State (\s -> case runState mf s of (f, s1) -> case runState mx s1 of (x, s2) -> (f x, s2) end end)
+end
+
+instance Monad (State s) where
+    def bind m k = State (\s -> case runState m s of (a, s1) -> runState (k a) s1 end)
+end
+
+sig tick : State Int Int
+def tick = State (\n -> (n, n + 1))
+
+-- Nothing when the second argument is 0
+sig subNonZero : Int -> Int -> Maybe Int
+def subNonZero x y =
+    case eqInt y 0 of
+    | True -> Nothing
+    | False -> Just (x - y)
+    end
+
+def t1 = (\x -> x + 1) <$> Just 1
+def t2 = pure (\x y -> x + y) <*> Just 1 <*> Just 2
+def t3 = Just 10 >>= \x -> subNonZero x 3 >>= \y -> pure (y + 1)
+def t4 = Just 10 >>= \x -> subNonZero x 0
+def t5 = runState (tick >>= \a -> tick >>= \b -> pure (a, b)) 5
+
+-- Expected values
+
+def t1' = Just 2
+def t2' = Just 3
+def t3' = Just 8
+def t4' = Nothing
+def t5' = ((5, 6), 7)

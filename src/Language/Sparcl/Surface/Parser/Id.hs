@@ -41,11 +41,21 @@ op = (Bare <$> opRaw) <?> "operator"
 
 opRaw :: Monad m => P m NameBase
 opRaw =
-  P.try (do x <- P.some (P.oneOf "=+*-/^<>$|&?:#@!%.")
+  P.try (do x <- P.some (P.oneOf opChars)
             when (x `elem` specialOp) $
               P.unexpected $ P.Label $ NonEmpty.fromList $ "reserved op " ++ show x
             return $ User x)
   <?> "operator"
+
+opChars :: [Char]
+opChars = "=+*-/^<>$|&?:#@!%."
+
+-- | The token @rev*@.
+revStar :: Monad m => P m ()
+revStar = P.try $ do
+  void $ P.string "rev*"
+  P.notFollowedBy (P.oneOf opChars)
+  sp
 
 specialOp :: [String]
 specialOp = ["|", "->", "=>", "<-", "\\","--", "@", "#", ":", ";"]
@@ -56,9 +66,10 @@ varidRaw = (:) <$> P.lowerChar <*> P.many (P.alphaNumChar <|> P.char '\'')
 keyWords :: [String]
 keyWords = ["local", "let", "let1", "in", "if", "then", "else", "where", "end",
             "case", "of", "with", "rev", "module", "import",
-            "sig", "def", "data", "type", "fixity",
+            "sig", "def", "data", "type", "fixity", "external",
             "lift", "unlift", "pin",
-            "revdo", "class", "instance", "extends",
+            "revdo", "do", "rdo", "class", "instance", "extends",
+            "effect", "via", "using",
             "Type", "Multiplicity" ]
 
 varName :: Monad m => P m SurfaceName

@@ -1,0 +1,162 @@
+-- A monad Mem over a hidden heap of mutable arrays and references, and its
+-- reversible version MemR.
+-- Declarations marked external are implemented by the processor.
+
+module Base.Memory (
+  Mem, runMem, MemBij, fwdMem, bwdMem, MemR,
+  IArray, generate, deleteIArray, readIArrayAt, lengthIArray, checkLengthIArray,
+  MArray, lengthMArray, checkLengthMArray, freeze, thaw, sliceAt, combineAt,
+  modifyMArrayAt, swapMArrayAt, newMArray, freeMArray, readMArrayAt, writeMArrayAt,
+  Ref, RefHole, newRef, freeRef, takeRef, putRef, modifyRef, swapRef, readRef, writeRef) where
+
+import Base.Internal
+
+external data Mem a
+
+external sig pureMem : a -> Mem a
+external sig bindMem : Mem a -> (a -> Mem b) -> Mem b
+
+-- Runs a computation from the empty heap, which must be empty again at the
+-- end.
+external sig runMem : Mem a -> a
+
+instance Functor Mem where
+  def fmap f m = bindMem m (\x -> pureMem (f x))
+end
+
+instance Applicative Mem where
+  def pure = pureMem
+  def (<*>) mf mx = bindMem mf (\f -> bindMem mx (\x -> pureMem (f x)))
+end
+
+instance Monad Mem where
+  def bind = bindMem
+end
+
+-- Pairs of computations that are inverse to each other.
+data MemBij a b = MemBij (a -> Mem b) (b -> Mem a)
+
+sig fwdMem : MemBij a b -> a -> Mem b
+def fwdMem (MemBij f _) = f
+
+sig bwdMem : MemBij a b -> b -> Mem a
+def bwdMem (MemBij _ g) = g
+
+instance InternalArrowR MemBij where
+  def internalArr (Bij f g) = MemBij (\x -> pureMem (f x)) (\y -> pureMem (g y))
+  def internalComp (MemBij f g) (MemBij h k) = MemBij (\x -> bindMem (f x) h) (\z -> bindMem (k z) g)
+  def internalFirst (MemBij f g) =
+    MemBij (\(a, x) -> bindMem (f a) (\b -> pureMem (b, x))) (\(b, x) -> bindMem (g b) (\a -> pureMem (a, x)))
+end
+
+instance InternalInvertibleArrowR MemBij where
+  def internalInvert (MemBij f g) = MemBij g f
+end
+
+instance InternalPinnableArrowR MemBij where
+  def internalPin h =
+    MemBij (\(s, a) -> bindMem (fwdMem (h s) a) (\b -> pureMem (s, b))) (\(s, b) -> bindMem (bwdMem (h s) b) (\a -> pureMem (s, a)))
+end
+
+effect MemR via MemBij
+
+-- Immutable arrays
+
+external data IArray a
+
+-- Checks backward that the elements are the generated ones.
+external sig generate : (a # p -> a # q -> Bool) -> Int -> (Int # r -> a) -> rev () -o rev (IArray a)
+
+sig deleteIArray : (a # p -> a # q -> Bool) -> Int -> (Int # r -> a) -> rev (IArray a) -o rev ()
+def deleteIArray eq n g = invertE (generate eq n g)
+
+-- Checks backward that the element is the one at the index.
+external sig readIArrayAt : (a # p -> a # q -> Bool) -> Int -> rev (IArray a) -o rev (a, IArray a)
+
+external sig lengthIArray : rev (IArray a) -o rev (Int, IArray a)
+
+sig checkLengthIArray : rev Int -o rev (IArray a) -o rev (IArray a)
+def checkLengthIArray n arr = invertE lengthIArray (rev (n, arr))
+
+-- Mutable arrays, as handles of slices of arrays in the heap
+
+external data MArray a
+
+external sig lengthMArray : rev (MArray a) -o rev (Int, MArray a)
+
+sig checkLengthMArray : rev Int -o rev (MArray a) -o rev (MArray a)
+def checkLengthMArray n arr = invertE lengthMArray (rev (n, arr))
+
+-- Removes a whole array from the heap.
+external sig freezeBij : MemBij (MArray a) (IArray a)
+
+sig freeze : rev (MArray a) -o MemR (IArray a)
+def freeze = liftE freezeBij
+
+sig thaw : rev (IArray a) -o MemR (MArray a)
+def thaw = invertE freeze
+
+-- Splits a slice around the element at an index.
+external sig sliceAtBij : Int -> MemBij (MArray a) (MArray a, a, MArray a)
+
+sig sliceAt : Int -> rev (MArray a) -o MemR (MArray a, a, MArray a)
+def sliceAt i = liftE (sliceAtBij i)
+
+sig combineAt : Int -> rev (MArray a, a, MArray a) -o MemR (MArray a)
+def combineAt i = invertE (sliceAt i)
+
+sig modifyMArrayAt : Int -> (rev a -o rev a) -o rev (MArray a) -o MemR (MArray a)
+def modifyMArrayAt i f arr = bindR (sliceAt i arr) (\(rev* (l, x, r)) -> combineAt i (rev (l, f x, r)))
+
+sig swapMArrayAt : Int -> rev a -o rev (MArray a) -o MemR (a, MArray a)
+def swapMArrayAt i y arr =
+  bindR (sliceAt i arr) (\(rev* (l, x, r)) ->
+  bindR (combineAt i (rev (l, y, r))) (\arr' -> pureR (rev (x, arr'))))
+
+sig newMArray : (a # p -> a # q -> Bool) -> Int -> a -> rev () -o MemR (MArray a)
+def newMArray eq n x u = thaw (generate eq n (\_ -> x) u)
+
+sig freeMArray : (a # p -> a # q -> Bool) -> Int -> a -> rev (MArray a) -o MemR ()
+def freeMArray eq n x = invertE (newMArray eq n x)
+
+sig readMArrayAt : Int -> MArray a -> Mem a
+def readMArrayAt i arr = fmap (\(_, x, _) -> x) (fwdMem (unliftE (sliceAt i)) arr)
+
+sig writeMArrayAt : Int -> a -> MArray a -> Mem ()
+def writeMArrayAt i y arr = fmap (\_ -> ()) (fwdMem (unliftE (\(rev* (y', arr')) -> swapMArrayAt i y' arr')) (y, arr))
+
+-- References; a RefHole is a reference whose content is taken
+
+external data Ref a
+external data RefHole a
+
+-- Removes a reference from the heap.
+external sig freeRefBij : MemBij (Ref a) a
+
+sig freeRef : rev (Ref a) -o MemR a
+def freeRef = liftE freeRefBij
+
+sig newRef : rev a -o MemR (Ref a)
+def newRef = invertE freeRef
+
+external sig takeRefBij : MemBij (Ref a) (RefHole a, a)
+
+sig takeRef : rev (Ref a) -o MemR (RefHole a, a)
+def takeRef = liftE takeRefBij
+
+sig putRef : rev (RefHole a, a) -o MemR (Ref a)
+def putRef = invertE takeRef
+
+sig modifyRef : (rev a -o rev a) -o rev (Ref a) -o MemR (Ref a)
+def modifyRef f r = bindR (takeRef r) (\(rev* (h, x)) -> putRef (rev (h, f x)))
+
+sig swapRef : rev a -o rev (Ref a) -o MemR (a, Ref a)
+def swapRef y r =
+  bindR (takeRef r) (\(rev* (h, x)) ->
+  bindR (putRef (rev (h, y))) (\r' -> pureR (rev (x, r'))))
+
+sig readRef : Ref a -> Mem a
+def readRef r = fmap (\(_, x) -> x) (fwdMem (unliftE takeRef) r)
+
+sig writeRef : a -> Ref a -> Mem ()
+def writeRef y r = fmap (\_ -> ()) (fwdMem (unliftE (\(rev* (y', r')) -> swapRef y' r')) (y, r))

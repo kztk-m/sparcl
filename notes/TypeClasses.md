@@ -59,6 +59,9 @@ Syntax
     end]
 
 * A class may have several parameters (`class Convert a b`), and a method need not be a function (`sig mempty : a`).
+* A parameter written `(out x)` or `(out x : k)` is an *output parameter*, determined by the other parameters (`class Container f (out e)`; see "Instance search").
+  `out` is not reserved: `(out : k)` is a parameter named `out`.
+  All the parameters may be output parameters; the class then has at most one instance.
 * Superclasses are listed after `extends`, e.g. `class Ord a extends Eq a`.
   An instance of `Ord T` contains an instance of `Eq T`, so `{{Ord a}}` also provides the methods of `Eq a`.
   Cyclic superclasses are allowed.
@@ -123,6 +126,11 @@ Goals of a group of definitions are solved after its bodies are checked (when mo
    Several matching global instances are an error; instances may overlap, but a goal they both match is ambiguous.
 
 Search never instantiates type variables of the goal that are still unknown.
+The exception is the output parameters of a class: search matches the other arguments only, then unifies the output arguments with those of the instance found, local or global (there is no backtracking: a mismatch is a type error).
+So `elemAt (Pair 1 2) 1` of `Examples/ClassOutParam.sparcl` has type `Int` without an annotation, and `LiftableEffectR m (out arr)` of `Base` determines the arrow of an effect (see `notes/Effect.md`).
+For this, the instances of a class with output parameters are restricted:
+the type variables of the output arguments of an instance head must occur in its other arguments, and two instances whose other arguments match a common type are an error.
+Goals that cannot be decided are tried again while solving the others determines more of their types.
 A goal that cannot be decided yet is postponed (to the enclosing definition, for a local definition); one that stays undecided at the top level is reported as ambiguous.
 Search has a depth limit, so cyclic instance declarations are reported rather than looping.
 
@@ -193,6 +201,8 @@ Errors
 | a non-class inside `{{ }}`, as a superclass or an instance head | `Not a class: ...` |
 | a class applied to arguments of wrong kinds or numbers | a kind error (see `notes/Kinds.md`) |
 | a type variable of an instance type not in its head | `Type variable ... does not occur in the instance head ...` |
+| a type variable of an output argument not in the other arguments of the instance head | `Type variable ... of an output parameter of the instance head ... does not occur in its other arguments, ...` |
+| two instances of a class with output parameters whose other arguments match a common type | `Instances for a class with output parameters overlap at ...` |
 | an instance defines something that is not a method | `... is not a method of the class of instance ...` |
 | an instance omits a method without a default | `Instance ... does not define method ...` |
 | `{{e}}` outside an argument position | a parse error with a dedicated message |

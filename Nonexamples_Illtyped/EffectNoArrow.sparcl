@@ -1,0 +1,8 @@
+-- It is intentional that this program causes a type error.
+-- No instance of InternalArrowR implements the effect.
+
+import Base.Internal
+
+data MyBij a b = MyBij (a -> b) (b -> a)
+
+effect R via MyBij

@@ -70,6 +70,12 @@ Typing `:help` and then enter will show the help as below.
 
 Currently, there is no batch execution mode. Invoking the executable with a file name is equivalent to invoking it without a file name and executing command `:load`.
 
+The standard module `Base` (the types `Int`, `Char`, `Rational`, `Bool`, the arithmetic operators, the comparison functions, ...) is the file `sparcl_stdlib/Base.sparcl`.
+Every module imports it implicitly, unless it imports `Base` explicitly (for example, `import Base (Int, eqInt)`).
+`cabal run` finds the standard modules in the source tree.
+An executable run directly looks for them in the data directory of the installed package; the option `--stdlib=DIR` gives another directory.
+See [`notes/Stdlib.md`](notes/Stdlib.md).
+
 Synopses of `Examples`
 ----------------------
 
@@ -112,6 +118,7 @@ Notable Differences from the Paper (ICFP 2020)
 * The `Eval` monad mentioned above is used for providing fresh names of invertible variables, which essentially implements alpha renaming mentioned in Fig. 3.
 * Type classes with implicit instance arguments (`{{Eq a}} -> ...`) are supported; see [`notes/TypeClasses.md`](notes/TypeClasses.md).
 * Kinds are inferred and checked, and higher-kinded type variables and classes (e.g. `Functor`) are supported; see [`notes/Kinds.md`](notes/Kinds.md).
+* `rev*` patterns take apart `rev` values in computations of effects over `rev` other than `rev` itself, and effect declarations introduce such effects; see [`notes/RevStar.md`](notes/RevStar.md) and [`notes/Effect.md`](notes/Effect.md).
 
 Rough Explanation of Syntax
 --------------------------

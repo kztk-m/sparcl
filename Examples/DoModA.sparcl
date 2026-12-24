@@ -1,0 +1,21 @@
+-- do across modules (1/2): a monad declared in another module.
+
+module Examples.DoModA where
+
+data Box a = Box a
+
+sig unBox : Box a -> a
+def unBox (Box x) = x
+
+instance Functor Box where
+    def fmap f (Box x) = Box (f x)
+end
+
+instance Applicative Box where
+    def pure x = Box x
+    def (<*>) (Box f) (Box x) = Box (f x)
+end
+
+instance Monad Box where
+    def bind (Box x) k = k x
+end

@@ -1,0 +1,10 @@
+-- It is intentional that this program causes a type error.
+-- The output parameter of LiftableEffectR mentions c, which rev does not
+-- determine.
+
+data Tagged c a b = Tagged (a -> b) (b -> a)
+
+instance LiftableEffectR rev (Tagged c) where
+    def liftE (Tagged f g) = lift f g
+    def unliftE h = let (f, g) <- unlift h in Tagged f g
+end

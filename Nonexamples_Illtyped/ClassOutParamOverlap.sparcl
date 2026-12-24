@@ -1,0 +1,17 @@
+-- It is intentional that this program causes a type error.
+-- Both instances match Container (Pair Int) e: the output parameter is not
+-- determined.
+
+data Pair a = Pair a a
+
+class Container f (out e) where
+    sig first : f -> e
+end
+
+instance Container (Pair a) a where
+    def first (Pair x _) = x
+end
+
+instance Container (Pair Int) Bool where
+    def first _ = True
+end

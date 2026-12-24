@@ -1,0 +1,16 @@
+-- It is intentional that this program causes a type error.
+-- The effect of the function given to unliftE is not determined, so neither
+-- is its arrow, although only one instance exists.
+
+data Bij a b = Bij (a -> b) (b -> a)
+
+sig fwdB : Bij a b -> a -> b
+def fwdB (Bij f _) = f
+
+instance LiftableEffectR rev Bij where
+    def liftE (Bij f g) = lift f g
+    def unliftE h = let (f, g) <- unlift h in Bij f g
+end
+
+sig t : Int
+def t = fwdB (unliftE (\x -> pureR x)) 1

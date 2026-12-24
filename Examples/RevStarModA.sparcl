@@ -1,0 +1,26 @@
+-- rev* patterns across modules (1/2): the module declaring an instance of
+-- EffectR for its own type.
+
+module Examples.RevStarModA where
+
+sig fwd : (rev a -o rev b) -> a -> b
+def fwd f = case unlift f of (x, _) -> x end
+
+sig bwd : (rev a -o rev b) -> b -> a
+def bwd f = case unlift f of (_, x) -> x end
+
+-- computations reading an environment
+data RReader e a = RReader (e -> rev a)
+
+sig runReader : RReader e a -o e -> rev a
+def runReader (RReader f) = f
+
+instance EffectR (RReader e) where
+    def pureR x = RReader (\_ -> x)
+    def bindR (RReader f) k = RReader (\e -> runReader (k (f e)) e)
+    def unpairE p k = RReader (\e -> case p of rev (a, b) -> runReader (k a b) e end)
+    def ununitE u m = RReader (\e -> case u of rev () -> runReader m e end)
+end
+
+sig retReader : rev a -o RReader e a
+def retReader x = pureR x

@@ -1,0 +1,16 @@
+-- do across modules (2/2): do uses bind of Base, which is neither imported
+-- nor the bind defined here.
+
+module Examples.DoModB where
+
+import Base (Int, pure)
+import Examples.DoModA
+
+sig bind : Int
+def bind = 0
+
+def t1 = unBox (do x <- Box 1; y <- Box 2 in pure (x, y, bind))
+
+-- Expected values
+
+def t1' = (1, 2, 0)
